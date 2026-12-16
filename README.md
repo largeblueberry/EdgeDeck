@@ -24,6 +24,7 @@
 | [docs/03_JETSON_ORIN_NANO.md](docs/03_JETSON_ORIN_NANO.md) | Orin Nano 첫 확인 명령, 알아 둘 함정 |
 | [docs/04_ROS2_SLAM_NAV.md](docs/04_ROS2_SLAM_NAV.md) | ROS 2 / Nav2 / SLAM 학습 사다리, 센서별 갈림길 |
 | [docs/05_OPEN_QUESTIONS.md](docs/05_OPEN_QUESTIONS.md) | 아직 모르는 것, 누구에게 물을지 |
+| [docs/06_JETSON_SETUP.md](docs/06_JETSON_SETUP.md) | Jetson 초기 설정 명령과 뜻, 스크립트로 묶는 기준 |
 | [docs/WEEKLY_LOG.md](docs/WEEKLY_LOG.md) | 금요일 30분 점검 기록 |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 막힌 것, 선택지, 고른 이유 |
 | [docs/study/](docs/study/README.md) | 같이 만든 코드를 골라 직접 다시 짜 보는 학습 기록 |

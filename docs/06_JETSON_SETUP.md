@@ -1,0 +1,149 @@
+# Jetson 초기 설정 명령 정리
+
+2026-12-16에 실제로 실행한 순서. 나중에 그대로 다시 하고, 스크립트(버튼 하나)로 묶기 위한 기록이다.
+
+- 대상: Jetson Orin Nano Super 개발 키트, JetPack 6.2.1 (L4T 36.4.4), microSD 64GB
+- `<...>`는 환경마다 바뀌는 값이다. 스크립트로 만들 때 입력값이 된다
+- 왜 이렇게 했는지는 [TROUBLESHOOTING.md](TROUBLESHOOTING.md)의 2026-12-16 항목에 있다
+
+## 바뀌는 값
+
+| 이름 | 뜻 | 예 |
+| --- | --- | --- |
+| `<USER>` | 보드 로그인 이름 | `dev` |
+| `<SSID>` | Wi-Fi 이름. 연결하면 nmcli의 연결 이름도 보통 이것과 같다 | |
+| `<IP>` | 보드에 고정할 주소. 공유기가 자동으로 나눠 주는 범위 밖에서 고른다 | `192.168.0.50` |
+| `<GW>` | 공유기 주소 | `192.168.0.1` |
+
+비밀번호는 문서, 스크립트, 저장소에 적지 않는다. 실행할 때 입력받는다.
+
+## 1. SD 카드 굽기와 첫 부팅 (손으로)
+
+1. JetPack 6.2.1 SD 카드 이미지를 balenaEtcher(관리자 권한)로 굽는다. "포맷하시겠습니까?"는 취소
+2. 모니터 없이 하려면 USB-C로 노트북과 연결하고 전원을 켠다. 장치 관리자에 COM 포트가 생기면 PuTTY에서 Serial, 속도 `115200`으로 연다
+3. 글자 화면에서 언어, 시간대, 계정, 컴퓨터 이름을 정한다. Wi-Fi는 건너뛰고 로그인 후에 연결한다
+
+## 2. 버전 확인
+
+```bash
+cat /etc/nv_tegra_release
+```
+
+- 뜻: NVIDIA가 만든 리눅스(L4T)의 버전을 출력한다
+- 확인: `R36 (release), REVISION: 4.4` = JetPack 6.2.1
+
+## 3. Wi-Fi 연결
+
+```bash
+nmcli dev status                                # 네트워크 장치와 연결 상태
+nmcli dev wifi list                             # 주변 Wi-Fi 목록
+sudo nmcli --ask dev wifi connect "<SSID>"      # 연결. 비밀번호는 물어볼 때 입력
+hostname -I                                     # 지금 받은 IP
+```
+
+- 뜻: `nmcli`는 리눅스의 네트워크 설정 도구다. 한 번 연결하면 저장되어 부팅 때 자동으로 붙는다
+- `--ask`를 쓰는 이유: 명령에 비밀번호를 직접 적으면 셸 기록에 남는다
+
+## 4. IP 고정
+
+자동으로 받은 IP는 바뀔 수 있어서, SSH 주소가 변하지 않게 고정한다.
+
+```bash
+ip route | grep default      # 공유기 주소 <GW> 확인
+ping -c 3 <IP>               # 응답이 없어야 한다. 있으면 다른 기기가 쓰는 주소
+sudo nmcli con mod "<SSID>" ipv4.method manual ipv4.addresses "<IP>/24" \
+  ipv4.gateway "<GW>" ipv4.dns "<GW> 8.8.8.8" wifi.powersave 2 connection.autoconnect yes
+sudo nmcli con up "<SSID>"
+```
+
+| 부분 | 뜻 |
+| --- | --- |
+| `con mod` | 저장된 연결의 설정을 바꾼다. 아직 적용되지는 않는다 |
+| `ipv4.method manual` | 자동(DHCP) 대신 직접 정한 주소를 쓴다 |
+| `ipv4.dns` | 도메인 이름을 IP로 바꿔 줄 서버 |
+| `wifi.powersave 2` | Wi-Fi 절전을 끈다. 켜 두면 응답이 늦어질 수 있다 |
+| `con up` | 바꾼 설정을 적용한다 |
+
+- 주의: SSH로 실행하면 `con up`에서 창이 멈춘다. 주소가 바뀐 것이라 정상이고, 새 주소로 다시 접속한다
+- 주의: `ping`에 응답하지 않는 기기도 있어서, 응답이 없다고 반드시 빈 주소는 아니다
+
+## 5. SSH 접속 (노트북에서)
+
+```powershell
+ssh <USER>@<IP>
+```
+
+비밀번호 없이 접속하려면 공개 키를 한 번 등록한다. 자동화 스크립트에도 필요하다. (아직 실행하지 않음)
+
+```powershell
+Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | ssh <USER>@<IP> "mkdir -p ~/.ssh && chmod 700 ~/.ssh && tr -d '\r' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+```
+
+- 뜻: 노트북의 공개 키를 보드의 "접속 허용 목록"(`authorized_keys`)에 추가한다. 개인 키는 노트북 밖으로 나가지 않는다
+- `chmod`: 본인만 읽게 한다. 권한이 느슨하면 SSH가 이 목록을 무시한다
+- `tr -d '\r'`: Windows 줄바꿈 문자를 지운다
+
+## 6. 전원 모드
+
+```bash
+sudo nvpmodel -m 2      # 2번 = MAXN_SUPER. 재부팅을 물으면 yes
+sudo nvpmodel -q        # 현재 모드
+```
+
+- 뜻: 보드가 쓸 수 있는 전력과 클럭의 상한을 정한다. 0 = 15W, 1 = 25W, 2 = MAXN_SUPER, 3 = 7W
+- 재부팅해도 유지된다. 측정값은 모드에 따라 달라지므로 **측정할 때마다 모드를 함께 적는다**
+
+## 7. 기본 패키지와 jtop
+
+```bash
+sudo apt update              # 설치 가능한 패키지 목록만 새로 받는다
+sudo apt install -y python3-pip python3-pandas python3-yaml python3-pil vim ffmpeg unzip curl fonts-nanum
+sudo pip3 install -U jetson-stats
+sudo jtop --install-service  # jtop 백그라운드 서비스 등록
+exit                         # 다시 접속해야 jtop 그룹 권한이 적용된다
+```
+
+다시 접속한 뒤:
+
+```bash
+systemctl is-active jtop     # active
+jtop                         # CPU·GPU·메모리·온도·전력 실시간. q로 종료
+jetson_release               # JetPack, 전원 모드, CUDA, TensorRT 버전을 한 번에
+```
+
+- `apt upgrade`는 하지 않는다. TensorRT·CUDA 버전이 바뀌면 이전 측정값과 비교할 수 없다
+- jetson-stats 7.3.0은 패키지를 설치해도 서비스가 등록되지 않았다. `--install-service`가 따로 필요했다
+- 서비스가 `active`인데 `jtop`이 "not active"라고 하면 권한 문제일 수 있다. 설치할 때 추가된 `jtop` 그룹은 새로 로그인해야 적용된다
+
+## 8. 추론 환경 확인
+
+```bash
+python3 -c "import tensorrt as trt, cv2, numpy as np; print(trt.__version__, cv2.__version__, np.__version__)"
+ls /usr/src/tensorrt/bin/trtexec /usr/local/cuda/lib64/libcudart.so
+```
+
+- 뜻: 파이썬에서 TensorRT를 쓸 수 있는지, 모델 변환 도구 `trtexec`와 CUDA 라이브러리가 있는지 본다
+- 확인한 값: TensorRT 10.3.0, OpenCV 4.8.0, numpy 1.21.5
+- Docker 28.2.2는 따로 설치하지 않았는데 이미 있었다
+
+## 버튼으로 묶을 때
+
+| 단계 | 자동화 | 이유 |
+| --- | --- | --- |
+| 1 굽기·첫 부팅 | 손으로 | 카드와 케이블을 만져야 하고, 계정을 정해야 한다 |
+| 2 버전 확인 | 자동 | 버전이 다르면 여기서 멈춘다 |
+| 3 Wi-Fi | 손으로 | 네트워크가 있어야 원격 실행이 된다 |
+| 4 IP 고정 | 마지막에 따로 | 실행 도중 SSH가 끊긴다 |
+| 5 SSH 키 | 보드마다 한 번 | 이후 단계를 비밀번호 없이 실행하기 위한 준비 |
+| 6 전원 모드 | 자동 | 이미 2번이면 건너뛴다. 재부팅이 필요할 수 있다 |
+| 7 패키지·jtop | 자동 | 이미 있으면 건너뛴다. 인터넷 필요 |
+| 8 환경 확인 | 자동 | 읽기만 하므로 언제든 다시 실행해도 된다 |
+
+스크립트가 지킬 것:
+
+1. **여러 번 눌러도 결과가 같다**: 바꾸기 전에 현재 상태를 보고, 이미 되어 있으면 건너뛴다
+2. **단계마다 확인한다**: 명령이 끝났는지가 아니라 위의 "확인" 값이 나왔는지로 성공을 판단한다
+3. **실패하면 그 자리에서 멈추고** 몇 단계인지 알려 준다
+4. `sudo` 비밀번호를 스크립트에 넣지 않는다. 보드 앞의 사람이 입력한다
+
+만드는 순서는 읽기만 하는 **확인 버튼**(2, 6의 조회, 7의 조회, 8)이 먼저다. 보드를 바꾸지 않아 안전하고, 팀원 보드가 같은 상태인지 바로 비교할 수 있다. **설정 버튼**(6, 7)은 그다음이다.
