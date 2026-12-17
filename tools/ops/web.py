@@ -1,19 +1,59 @@
-"""노트북에서만 열리는 화면. 일은 모두 ops.py의 함수가 하고, 여기서는 주고받기만 한다."""
+"""노트북에서만 열리는 화면. 일은 모두 ops.py의 함수가 하고, 여기서는 주고받기만 한다.
+
+화면을 모두 닫으면 이 프로그램도 꺼진다. 브라우저 프로세스가 끝나는 것으로는 알 수 없다. 이미 켜진 Edge가
+창만 넘겨받고 새 프로세스는 바로 끝나기 때문이다. 그래서 화면이 이어 두는 연결(/api/open)을 센다.
+"""
+import ctypes
 import json
+import subprocess
+import sys
 import threading
+import time
+import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from board import BoardError
-from ops import act, read_state, summarize
+from ops import NO_WINDOW, REPO, BoardError, act, read_state, summarize
 
 PAGE = Path(__file__).with_name("index.html")
+ICON = Path(__file__).with_name("jetson-ops.ico")
+LAB = REPO / "tools/bench_app/app.py"  # 측정 화면을 여기로 옮기기 전까지 버튼으로 연다
+NAME = "jetson-ops"
+TITLE = "Jetson Ops"  # index.html의 제목과 같아야 열린 창을 찾는다
+FIRST_OPEN_SECONDS = 60  # 처음 화면이 열릴 때까지 기다리는 시간
+CLOSE_SECONDS = 5  # 새로 고침도 잠깐 끊긴다. 이만큼 기다려 보고 끈다
 ACTIONS = ("deploy", "rollback", "start", "stop")
 
 
 class Server(ThreadingHTTPServer):
     allow_reuse_address = False  # 윈도우에서는 켜 두면 두 프로그램이 같은 포트를 열 수 있다
+
+    def handle_error(self, request, client_address):
+        if not isinstance(sys.exc_info()[1], ConnectionError):  # 답하는 중에 창을 닫은 것은 오류가 아니다
+            super().handle_error(request, client_address)
+
+
+class OpenPages:
+    """열려 있는 화면 수를 센다."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._count = 0
+        self._close_at = time.monotonic() + FIRST_OPEN_SECONDS
+
+    def __enter__(self):
+        with self._lock:
+            self._count += 1
+
+    def __exit__(self, *_):
+        with self._lock:
+            self._count -= 1
+            self._close_at = time.monotonic() + CLOSE_SECONDS
+
+    def all_closed(self):
+        with self._lock:
+            return self._count == 0 and time.monotonic() >= self._close_at
 
 
 class Job:
@@ -52,8 +92,7 @@ class Job:
             self._state.update(running=False, ok=ok, message=message)
 
 
-def make_handler(address, port):
-    job = Job(address)
+def make_handler(address, port, job, pages):
     allowed_hosts = (f"127.0.0.1:{port}", f"localhost:{port}")
 
     class Handler(BaseHTTPRequestHandler):
@@ -62,6 +101,12 @@ def make_handler(address, port):
                 self.reply(403, {"error": "허용하지 않은 주소"})
             elif self.path == "/":
                 self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+            elif self.path == "/icon.ico":
+                self.reply(200, ICON.read_bytes(), "image/x-icon")
+            elif self.path == "/api/name":
+                self.reply(200, {"name": NAME})
+            elif self.path == "/api/open":
+                self.stay_connected()
             elif self.path == "/api/job":
                 self.reply(200, job.read())
             elif self.path == "/api/state":
@@ -76,11 +121,28 @@ def make_handler(address, port):
             # 다른 웹사이트가 이 화면 몰래 배포를 누르지 못하게 한다. 다른 사이트는 X-Ops 머리글을 붙여 보낼 수 없다
             if self.headers.get("Host") not in allowed_hosts or self.headers.get("X-Ops") != "1":
                 return self.reply(403, {"error": "허용하지 않은 요청"})
+            if self.path == "/api/open-lab":
+                subprocess.Popen([sys.executable, str(LAB)], cwd=LAB.parent, creationflags=NO_WINDOW)
+                return self.reply(202, {"error": ""})
             action = self.path.removeprefix("/api/do/")
             if action not in ACTIONS:
                 return self.reply(404, {"error": "없는 동작"})
             started = job.start(action)
             self.reply(202 if started else 409, {"error": "" if started else "다른 작업이 진행 중입니다."})
+
+        def stay_connected(self):
+            """화면이 닫힐 때까지 연결을 잡고 있는다. 1초마다 보내 봐야 끊긴 것을 안다."""
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            with pages:
+                try:
+                    while True:
+                        self.wfile.write(b": open\n\n")
+                        time.sleep(1)
+                except OSError:
+                    pass
 
         def reply(self, status, body, content_type="application/json; charset=utf-8"):
             if not isinstance(body, bytes):
@@ -98,16 +160,59 @@ def make_handler(address, port):
     return Handler
 
 
-def serve(address, port, open_browser=True):
+def open_window(url):
+    """Edge가 있으면 주소창과 탭이 없는 앱 창으로, 없으면 기본 브라우저로 연다."""
     try:
-        server = Server(("127.0.0.1", port), make_handler(address, port))
-    except OSError as error:
-        raise BoardError(f"화면을 열 수 없습니다 (포트 {port}): {error}\n"
-                         "이미 열려 있으면 그 창을 쓰고, 아니면 --port로 다른 번호를 쓰세요.") from None
-    url = f"http://127.0.0.1:{port}"
-    print(f"{url}  이 창을 닫으면 화면도 멈춥니다.", flush=True)
-    if open_browser:
+        import winreg
+
+        edge = winreg.QueryValue(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe")
+        subprocess.Popen([edge, f"--app={url}"])
+    except (ImportError, OSError):
         webbrowser.open(url)
+
+
+def bring_to_front():
+    """이미 열린 앱 창을 앞으로 가져온다. 없으면 False."""
+    if sys.platform != "win32":
+        return False
+    user32 = ctypes.windll.user32
+    window = user32.FindWindowW(None, TITLE)
+    if not window:
+        return False
+    if user32.IsIconic(window):
+        user32.ShowWindow(window, 9)  # SW_RESTORE: 최소화된 창을 되돌린다
+    user32.SetForegroundWindow(window)
+    return True
+
+
+def is_already_open(url):
+    try:
+        with urllib.request.urlopen(f"{url}/api/name", timeout=2) as response:
+            return json.load(response).get("name") == NAME
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def serve(address, port, show=open_window):
+    """화면을 열고, 화면이 모두 닫힐 때까지 돈다. 하던 배포가 있으면 마치고 끝난다."""
+    url = f"http://127.0.0.1:{port}"
+    if is_already_open(url):
+        if not bring_to_front():
+            show(url)
+        return
+    job, pages = Job(address), OpenPages()
+    try:
+        server = Server(("127.0.0.1", port), make_handler(address, port, job, pages))
+    except OSError as error:
+        raise BoardError(f"화면을 열 수 없습니다. 다른 프로그램이 포트 {port}을(를) 쓰고 있을 수 있습니다.\n{error}") from None
+
+    def close_when_unused():
+        while not pages.all_closed() or job.read()["running"]:
+            time.sleep(1)
+        server.shutdown()
+
+    threading.Thread(target=close_when_unused, daemon=True).start()
+    show(url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:

@@ -21,8 +21,9 @@
 
 ### 배포 화면 쓰는 법
 
-1. 처음 한 번, 보드 주소를 저장한다: `python tools/ops/ops.py status --board 계정@주소`
-2. `tools/ops/Jetson Ops.cmd`를 더블클릭하면 브라우저가 열린다
+1. 처음 한 번만 실행한다: `powershell -ExecutionPolicy Bypass -File tools\ops\install.ps1`. 바탕 화면과 시작 메뉴에 **Jetson Ops** 아이콘이 생긴다
+2. 아이콘을 누르면 앱 창이 열린다. 처음에는 보드 주소를 묻는다
+3. 창을 닫으면 노트북 쪽 프로그램도 꺼진다. 하던 배포는 마치고 꺼지고, 보드에 배포한 프로그램은 계속 돈다
 
 바꾼 코드는 먼저 커밋해야 배포할 수 있다. 화면 없이 쓰려면 `python tools/ops/ops.py deploy`, `rollback`, `status`, `start`, `stop`.
 
