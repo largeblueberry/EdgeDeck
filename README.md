@@ -14,10 +14,11 @@
 | --- | --- | --- |
 | 1 | 배포와 되돌리기 + 화면 첫 장 | 완료. 쓰는 법은 아래 |
 | 2 | 지금 잘 도는지, 왜 멈췄는지 보여 주는 화면 | 완료. 재부팅한 뒤의 설명은 실제로 확인하기 전입니다 |
-| 3 | 실측과 해석을 같은 화면으로 옮기기 | |
-| 4 | ROS 2 노드 하나 연결 (공개 rosbag) + 보드 설정 자동화 | **마감: 2027년 1월 첫 주.** 12/28에 빠듯하면 3보다 먼저 합니다 |
+| 3 | 터미널 없이 설치하고 보드를 연결하기 | 다음에 할 것 |
+| 4 | 블랙박스: 프로그램이 죽어도 남는 기록 | |
+| 5 | ROS 2 노드 하나 연결 (공개 rosbag) + 보드 설정 자동화 | **마감: 2027년 1월 첫 주.** 12/28에 빠듯하면 4보다 먼저 합니다 |
 
-이유는 [기록](docs/TROUBLESHOOTING.md)에 있습니다.
+자세한 할 일은 [할 일](docs/TODO.md)에, 이유는 [기록](docs/TROUBLESHOOTING.md)에 있습니다.
 
 ### 배포 화면 쓰는 법
 
@@ -57,6 +58,7 @@
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 의견 보내기, 브랜치 규칙, 코드 고치는 법 |
 | [docs/FAQ.md](docs/FAQ.md) | 자주 묻는 것. 앱 화면에도 나옵니다 |
 | [docs/WEEKLY_LOG.md](docs/WEEKLY_LOG.md) | 금요일 30분 점검 기록 |
+| [docs/TODO.md](docs/TODO.md) | 다음에 할 일과 끝났다고 보는 기준 |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | 결정 목록. 무엇을 정했고 이유가 어디에 있는지 |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 막힌 것, 선택지, 고른 이유 |
 | [docs/study/](docs/study/README.md) | 같이 만든 코드를 골라 직접 다시 짜 보는 학습 기록 |
