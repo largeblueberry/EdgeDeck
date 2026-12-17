@@ -1,0 +1,12 @@
+# 배포할 때 보드의 ~/.config/systemd/user/로 복사된다. 버전마다 함께 바뀌고 함께 되돌아간다.
+[Unit]
+Description=Robot inference node
+
+[Service]
+WorkingDirectory=%h/robot/current/robot
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -u infer_node.py --engine %h/robot/shared/models/yolo26n_fp16.engine --logs %h/robot/logs
+# 고장 난 버전이 끝없이 다시 켜지지 않게 한다
+Restart=no
+TimeoutStopSec=10
+# [Install]이 없다: 보드를 켰을 때 저절로 시작하지 않는다

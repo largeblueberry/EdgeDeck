@@ -299,6 +299,9 @@ def main():
     if args.fps is not None and not 1 <= args.fps <= 1000:
         parser.error("--fps는 1에서 1000 사이")
 
+    if subprocess.run(["pgrep", "-f", "[i]nfer_node.py"], stdout=subprocess.DEVNULL).returncode == 0:
+        raise RuntimeError("배포한 추론 프로그램이 돌고 있어 값이 틀어짐. Jetson Ops에서 멈춘 뒤 다시 측정")
+
     engine = ensure_engine(args.onnx, args.precision)
     result = {
         "measured_at": datetime.now().astimezone().isoformat(timespec="seconds"),

@@ -151,6 +151,14 @@ journalctl --list-boots                               # 다음 재부팅 뒤 두
 - 한계: 전원이 갑자기 꺼지면 마지막 몇 분의 기록은 사라질 수 있다
 - 되돌리기: `sudo rm /etc/systemd/journald.conf.d/10-persistent.conf`, `sudo loginctl disable-linger "$USER"`
 
+## 10. 배포할 프로그램이 쓸 엔진 넣기
+
+엔진은 크고 이 보드에서 만든 것만 쓸 수 있어서 배포에 들어가지 않는다. `tools/bench`로 한 번 측정하면 엔진이 만들어진다. 그것을 복사한다.
+
+```bash
+mkdir -p ~/robot/shared/models && cp ~/bench/models/yolo26n_fp16.engine ~/robot/shared/models/
+```
+
 ## 확인 버튼
 
 2, 6, 7, 8단계의 확인을 한 번에 한다. 읽기만 하고 보드 설정은 바꾸지 않는다. 노트북의 저장소 폴더에서:

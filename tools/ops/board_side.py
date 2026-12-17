@@ -1,0 +1,289 @@
+#!/usr/bin/env python3
+"""보드 안에서 도는 부분. 노트북의 ops.py가 SSH로 보내 실행한다: python3 - <명령> < board_side.py
+
+바꾸기, 확인, 되돌리기를 보드 안에서 한 번에 끝낸다. 도중에 SSH가 끊겨도 어중간한 상태로 남지 않는다.
+결과는 JSON 한 줄로 출력한다. 보드에 기본으로 있는 Python만 쓴다.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path.home() / "robot"
+RELEASES, LOGS, CURRENT = ROOT / "releases", ROOT / "logs", ROOT / "current"
+HISTORY = ROOT / "deploys.jsonl"
+ENGINE = ROOT / "shared/models/yolo26n_fp16.engine"
+UNIT = "robot-infer.service"
+UNIT_FOLDER = Path.home() / ".config/systemd/user"
+BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
+
+CHECK_SECONDS = 10  # 이 안에 새 기록이 쌓이지 않으면 실패로 본다
+ALIVE_NEEDED = 2
+KEEP_RELEASES = 3
+
+
+# --- 판단만 하는 함수: 보드 없이 시험한다 ---
+
+def good_versions(history):
+    """정상으로 확인된 버전을 오래된 것부터 돌려준다. 마지막이 지금 버전, 그 앞이 되돌아갈 버전이다.
+
+    사람이 되돌리기로 버린 버전은 뺀다. 되돌리기를 두 번 눌러도 버린 버전으로 다시 가지 않는다.
+    """
+    versions = []
+    for entry in history:
+        if not entry["ok"] or entry["action"] == "stop":
+            continue
+        dropped = {entry["commit"]}
+        if entry["action"] == "rollback":
+            dropped.add(entry["before"])
+        versions = [version for version in versions if version not in dropped] + [entry["commit"]]
+    return versions
+
+
+def judge(events, commit):
+    """기록을 보고 (정상 여부, 실패 이유)를 돌려준다. 아직 모르면 (None, None)."""
+    started = False
+    for event in events:
+        if event["event"] in ("error", "stop"):
+            return False, event.get("reason") or "이유 없이 끝남"
+        if event["event"] == "start":
+            if event.get("release") != commit:
+                return False, f"다른 버전이 실행됨: {event.get('release')}"
+            started = True
+    if started and sum(event["event"] == "alive" for event in events) >= ALIVE_NEEDED:
+        return True, None
+    return None, None
+
+
+def parse_lines(text):
+    """쓰는 도중이라 잘린 줄은 건너뛴다."""
+    events = []
+    for line in text.splitlines():
+        try:
+            events.append(json.loads(line))
+        except ValueError:
+            continue
+    return events
+
+
+# --- 보드를 읽고 바꾸는 함수 ---
+
+def systemctl(*arguments):
+    return subprocess.run(["systemctl", "--user", *arguments], capture_output=True, text=True, timeout=30)
+
+
+def service_state():
+    output = systemctl("show", UNIT, "-p", "ActiveState", "-p", "Result", "-p", "InvocationID",
+                       "-p", "ActiveEnterTimestampMonotonic").stdout
+    return dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
+
+
+def is_running():
+    return service_state().get("ActiveState") in ("active", "activating")
+
+
+def is_measuring():
+    return subprocess.run(["pgrep", "-f", "[b]ench.py models/"], stdout=subprocess.DEVNULL).returncode == 0
+
+
+def current_version():
+    return CURRENT.resolve().name if CURRENT.is_symlink() else None
+
+
+def read_history():
+    return parse_lines(HISTORY.read_text(encoding="utf-8")) if HISTORY.exists() else []
+
+
+def record(action, commit, before, ok, reason=None, restored=None):
+    entry = {"ts": round(time.time(), 3), "boot": BOOT_ID.read_text().split("-")[0], "action": action, "commit": commit,
+             "before": before, "ok": ok, "reason": reason, "restored": restored}
+    with open(HISTORY, "a", encoding="utf-8") as file:
+        file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        file.flush()
+        os.fsync(file.fileno())
+    return entry
+
+
+def rollback_target():
+    current = current_version()
+    for version in reversed(good_versions(read_history())):
+        if version != current and (RELEASES / version).is_dir():
+            return version
+    return None
+
+
+def point_to(commit):
+    """링크를 새로 만들어 한 번에 바꿔치기한다. 링크가 없는 순간이 생기지 않는다."""
+    temporary = ROOT / ".current-new"
+    temporary.unlink(missing_ok=True)
+    temporary.symlink_to(RELEASES / commit)
+    os.replace(temporary, CURRENT)
+    UNIT_FOLDER.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(RELEASES / commit / "robot" / UNIT, UNIT_FOLDER / UNIT)
+    systemctl("daemon-reload")
+
+
+def last_words():
+    """기록을 남기기 전에 죽었을 때, 시스템 로그에서 마지막 말을 찾는다."""
+    state = service_state()
+    output = subprocess.run(["journalctl", "--no-pager", "-o", "cat", f"_SYSTEMD_INVOCATION_ID={state.get('InvocationID')}"],
+                            capture_output=True, text=True, timeout=10).stdout
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    return lines[-1] if lines else f"기록 없이 끝남 ({state.get('Result', '알 수 없음')})"
+
+
+def start_and_check(commit):
+    """버전을 바꿔 시작하고 정상인지 본다. 정상이면 None, 아니면 이유를 돌려준다."""
+    systemctl("stop", UNIT)
+    try:
+        point_to(commit)
+    except OSError as error:
+        return f"버전을 바꾸지 못함: {error}"
+    systemctl("reset-failed", UNIT)
+    LOGS.mkdir(exist_ok=True)
+    known = set(LOGS.iterdir())
+    started = systemctl("start", UNIT)
+    if started.returncode != 0:
+        return f"서비스를 시작하지 못함: {started.stderr.strip()}"
+    deadline = time.monotonic() + CHECK_SECONDS
+    while time.monotonic() < deadline:
+        running = is_running()  # 기록보다 먼저 본다. 거꾸로 보면 그 사이에 남긴 마지막 기록을 놓친다
+        for folder in set(LOGS.iterdir()) - known:
+            file = folder / "infer.jsonl"
+            ok, reason = judge(parse_lines(file.read_text(encoding="utf-8")), commit) if file.exists() else (None, None)
+            if ok is not None:
+                return reason
+        if not running:
+            return last_words()
+        time.sleep(0.2)
+    return f"{CHECK_SECONDS}초 안에 정상 신호(alive)가 {ALIVE_NEEDED}번 오지 않음"
+
+
+def remove_old_releases():
+    keep = {current_version(), *good_versions(read_history())[-KEEP_RELEASES:]}
+    for folder in RELEASES.iterdir():
+        if folder.name not in keep and not folder.name.startswith("."):  # .으로 시작하면 지금 받는 중이다
+            shutil.rmtree(folder)
+
+
+# --- 명령 ---
+
+def activate(action, commit):
+    if is_measuring():  # 배포, 시작, 되돌리기 모두 여기를 지난다
+        raise RuntimeError("성능 측정이 돌고 있어 시작하지 않음. 측정이 끝난 뒤 다시 시도")
+    before, was_running = current_version(), is_running()
+    if not (RELEASES / commit).is_dir():
+        raise RuntimeError(f"보드에 없는 버전: {commit}")
+    reason = start_and_check(commit)
+    restored = None
+    if reason:
+        systemctl("stop", UNIT)
+        if action == "deploy" and before and before != commit:
+            # 배포 전 상태로 돌린다. 멈춰 있었다면 멈춘 채로 둔다
+            if was_running:
+                restored = before if start_and_check(before) is None else None
+                if not restored:
+                    systemctl("stop", UNIT)
+            else:
+                point_to(before)
+                restored = before
+        elif before is None:
+            CURRENT.unlink(missing_ok=True)
+    entry = record(action, commit, before, ok=reason is None, reason=reason, restored=restored)
+    remove_old_releases()
+    return entry
+
+
+def rollback():
+    target = rollback_target()
+    if not target:
+        raise RuntimeError("되돌아갈 이전 버전이 없음")
+    return activate("rollback", target)
+
+
+def start():
+    if not current_version():
+        raise RuntimeError("배포된 버전이 없음")
+    return activate("start", current_version())
+
+
+def stop():
+    systemctl("stop", UNIT)
+    return record("stop", current_version(), current_version(), ok=True)
+
+
+def preflight():
+    """배포를 막아야 하는 것만 본다. 버전과 저장 공간은 board_check가 본다."""
+    problems = []
+    if not ENGINE.is_file():
+        problems.append(f"엔진이 없음: {ENGINE}")
+    if is_measuring():
+        problems.append("성능 측정이 돌고 있음")
+    if subprocess.run(["loginctl", "show-user", str(os.getuid()), "-p", "Linger", "--value"],
+                      capture_output=True, text=True).stdout.strip() != "yes":
+        problems.append("접속을 끊으면 서비스가 꺼지는 설정임 (Linger=no)")
+    return {"problems": problems, "releases": sorted(folder.name for folder in RELEASES.glob("[!.]*"))}
+
+
+def latest_run():
+    """가장 최근 실행의 요약. 파일이 커도 앞 한 줄과 뒤쪽만 읽는다."""
+    files = sorted(LOGS.glob("*/infer.jsonl"), key=lambda file: file.stat().st_mtime)
+    if not files:
+        return None
+    with open(files[-1], "rb") as file:
+        first = parse_lines(file.readline().decode("utf-8"))
+        file.seek(max(0, files[-1].stat().st_size - 256 * 1024))
+        events = parse_lines(file.read().decode("utf-8", errors="ignore"))
+    if not first or not events:
+        return None
+    latencies = sorted(event["latency_ms"] for event in events if event["event"] == "frame")
+    alive = [event for event in events if event["event"] == "alive"]
+    last = events[-1]
+    same_boot = last["boot"] == BOOT_ID.read_text().split("-")[0]
+    return {
+        "run": last["run"], "release": first[0].get("release"), "fps": first[0].get("fps"),
+        "power_mode": first[0].get("power_mode"), "started_ts": first[0]["ts"], "last_ts": last["ts"],
+        "last_event": last["event"], "reason": last.get("reason"), "same_boot": same_boot,
+        "silent_seconds": round(time.monotonic() - last["mono"], 1) if same_boot else None,
+        "samples": len(latencies), "mean_ms": round(sum(latencies) / len(latencies), 2) if latencies else None,
+        "p99_ms": latencies[int(len(latencies) * 0.99)] if latencies else None,
+        "frames": alive[-1]["frames"] if alive else None, "skipped": alive[-1]["skipped"] if alive else None,
+    }
+
+
+def status():
+    state, running = service_state(), is_running()
+    since = int(state.get("ActiveEnterTimestampMonotonic") or 0) / 1e6
+    return {"current": current_version(), "running": running, "result": state.get("Result"),
+            "running_seconds": round(time.monotonic() - since, 1) if running else None,
+            "rollback_to": rollback_target(), "run": latest_run(), "history": read_history()[-20:]}
+
+
+def main():
+    import fcntl  # 보드(리눅스)에만 있다. 노트북에서 시험할 때 불러오지 않게 여기에 둔다
+
+    command, arguments = sys.argv[1], sys.argv[2:]
+    RELEASES.mkdir(parents=True, exist_ok=True)
+    try:
+        if command in ("status", "preflight"):
+            result = {"status": status, "preflight": preflight}[command]()
+        else:
+            with open(ROOT / ".lock", "w") as lock:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    raise RuntimeError("다른 사람이 배포하는 중") from None
+                if command == "deploy":
+                    result = activate("deploy", *arguments)
+                else:
+                    result = {"rollback": rollback, "start": start, "stop": stop}[command]()
+    except RuntimeError as error:
+        result = {"error": str(error)}
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()

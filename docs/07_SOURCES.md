@@ -50,17 +50,7 @@
 - 원문: `SW throttling 99.0 °C`, `HW throttling 103.0 °C`, `SW shutdown 104.5 °C`, `HW shutdown 105.0 °C` / `grep "" /sys/class/hwmon/hwmon<x>/oc*_event_cnt`
 - 뜻: 온도가 낮아도 순간 전류 때문에 느려질 수 있다. `bench.py`가 이 횟수를 함께 기록한다
 
-## 안전
-
-### S6. 센서가 끊겼을 때의 Nav2 `collision_monitor`
-
-| 버전 (커밋) | 위치 | 동작 |
-| --- | --- | --- |
-| `humble` (`c8962f0`) | [source.cpp 77~94줄 `Source::sourceValid`](https://github.com/ros-navigation/navigation2/blob/c8962f09db8a47b4d170240003fd035ec4610643/nav2_collision_monitor/src/source.cpp#L77-L94) → [scan.cpp 65~76줄 `Scan::getData`](https://github.com/ros-navigation/navigation2/blob/c8962f09db8a47b4d170240003fd035ec4610643/nav2_collision_monitor/src/scan.cpp#L65-L76) → [collision_monitor_node.cpp 357~364줄](https://github.com/ros-navigation/navigation2/blob/c8962f09db8a47b4d170240003fd035ec4610643/nav2_collision_monitor/src/collision_monitor_node.cpp#L357-L364) | `Ignoring the source.` 경고를 찍고 그 센서를 뺀다. 기본 동작은 `DO_NOTHING` |
-| `main` (`4860440`) | [collision_monitor_node.cpp 452~463줄](https://github.com/ros-navigation/navigation2/blob/48604406b9eba44fd0f2ccaca353bd776085aa4d/nav2_collision_monitor/src/collision_monitor_node.cpp#L452-L463) | `invalid source`로 `STOP` |
-
-- `source_timeout`: Humble [코드 기본값 2.0초(211줄)](https://github.com/ros-navigation/navigation2/blob/c8962f09db8a47b4d170240003fd035ec4610643/nav2_collision_monitor/src/collision_monitor_node.cpp#L211), [예제 설정 5.0초(9줄)](https://github.com/ros-navigation/navigation2/blob/c8962f09db8a47b4d170240003fd035ec4610643/nav2_collision_monitor/params/collision_monitor_params.yaml#L9)
-- 뜻: [TROUBLESHOOTING](TROUBLESHOOTING.md)의 2026-12-17 항목
+## Nav2 기본값
 
 ### S7. Nav2 Humble 기본 주기
 - 위치: [nav2_params.yaml](https://github.com/ros-navigation/navigation2/blob/c8962f09db8a47b4d170240003fd035ec4610643/nav2_bringup/params/nav2_params.yaml#L115) 115줄 `controller_frequency: 20.0`, 340줄 `smoothing_frequency: 20.0`, 350줄 `velocity_timeout: 1.0`
