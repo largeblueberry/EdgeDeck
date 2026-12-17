@@ -3,7 +3,7 @@
 다음 부트캠프 프로젝트(산업 현장 자율주행: ROS 2, SLAM, Navigation, 온디바이스 AI)를 앞두고, 한 달 동안 Jetson Orin Nano로 1주차를 미리 연습하는 작업 공간.
 
 - 기간: 2026-12-11 ~ **2027-01-21** (2차 프로젝트 시작). **2027-01-22 4차 평가**
-- 보드: Jetson Orin Nano (JetPack 버전 미확인)
+- 보드: Jetson Orin Nano Super 개발 키트 (JetPack 6.2.1 / L4T 36.4.4)
 - 로봇·LiDAR 제공 여부: 미확인
 
 ## 2026-12-14 결정

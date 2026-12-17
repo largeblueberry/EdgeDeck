@@ -5,9 +5,11 @@ param(
   [Parameter(Mandatory = $true)][string]$Board,
   [Parameter(Mandatory = $true)][ValidatePattern('^[\w.-]+$')][string]$Model,
   [ValidateSet('fp16', 'fp32')][string]$Precision = 'fp16',
-  [int]$Seconds = 30
+  [int]$Seconds = 30,
+  [ValidateRange(0, 1000)][int]$Fps = 0  # 0 = back to back (maximum speed). 30 = one inference every 1/30 s
 )
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
+$pace = if ($Fps -gt 0) { "--fps $Fps" } else { '' }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 ssh $Board "mkdir -p ~/bench/models ~/board_check"
 if ($LASTEXITCODE -ne 0) { Write-Host "Cannot connect to $Board"; exit 1 }
@@ -16,7 +18,7 @@ if ($LASTEXITCODE -ne 0) { Write-Host 'Copy failed'; exit 1 }
 scp -q "$here\..\board_check\board_check.py" "${Board}:board_check/"
 if ($LASTEXITCODE -ne 0) { Write-Host 'Copy failed'; exit 1 }
 # Building an engine prints nothing for minutes, so keep the connection alive
-ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=3 $Board "cd ~/bench && python3 bench.py models/$Model --precision $Precision --seconds $Seconds"
+ssh -o ServerAliveInterval=30 -o ServerAliveCountMax=3 $Board "cd ~/bench && python3 bench.py models/$Model --precision $Precision --seconds $Seconds $pace"
 if ($LASTEXITCODE -ne 0) { Write-Host 'Benchmark failed. See the message above.'; exit 1 }
 scp -q -r "${Board}:bench/results" "$here"
 if ($LASTEXITCODE -ne 0) { Write-Host 'Measured, but copying the results back failed'; exit 1 }

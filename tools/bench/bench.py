@@ -3,11 +3,15 @@
 
   python3 bench.py models/yolo26n.onnx                    FP16, 30초
   python3 bench.py models/yolo26n.onnx --precision fp32
+  python3 bench.py models/yolo26n.onnx --fps 30           1초에 30번만 추론
 
 모델 추론만 잰다 (입력은 무작위 값). 카메라 읽기, 전처리, 후처리는 들어가지 않는다.
+--fps가 없으면 쉬지 않고 돌려 최대 속도를 잰다. 부하가 낮으면 보드가 GPU 클럭을 내려
+한 번의 추론이 더 느려지므로, 실제 작업의 지연은 --fps로 잰다.
 엔진이 없으면 먼저 만든다. 몇 분 걸리고, 한 번 만들면 다시 쓴다.
 """
 import argparse
+import ctypes
 import json
 import re
 import subprocess
@@ -18,6 +22,8 @@ from datetime import datetime
 from pathlib import Path
 
 TRTEXEC = "/usr/src/tensorrt/bin/trtexec"
+LIBCUDART = "/usr/local/cuda/lib64/libcudart.so"
+GPU_CLOCK = Path("/sys/class/devfreq/17000000.gpu/cur_freq")
 BOARD_CHECK = Path(__file__).resolve().parent.parent / "board_check" / "board_check.py"
 RESULTS = Path(__file__).resolve().parent / "results"
 
@@ -90,8 +96,9 @@ class Monitor:
     def _read(self):
         for line in self.process.stdout:
             try:
-                self.samples.append((time.monotonic(), parse_tegrastats(line)))
-            except (AttributeError, IndexError, ValueError, ZeroDivisionError):
+                sample = {**parse_tegrastats(line), "gpu_mhz": int(GPU_CLOCK.read_text()) // 10**6}
+                self.samples.append((time.monotonic(), sample))
+            except (AttributeError, IndexError, ValueError, ZeroDivisionError, OSError):
                 continue  # 잘리거나 값이 빠진 줄은 버린다
 
     def __exit__(self, *args):
@@ -107,6 +114,101 @@ def mean(samples, key):
     return sum(sample[key] for sample in samples) / len(samples)
 
 
+class Inference:
+    """한 번씩 추론하는 실행기. trtexec에는 간격을 두고 돌리는 기능이 없어 따로 둔다."""
+
+    TO_GPU, TO_CPU = 1, 2  # cudaMemcpy의 방향
+
+    def __init__(self, engine):
+        import numpy as np
+        import tensorrt as trt
+
+        self.cuda = ctypes.CDLL(LIBCUDART)
+        runtime = trt.Runtime(trt.Logger(trt.Logger.ERROR))
+        self.engine = runtime.deserialize_cuda_engine(engine.read_bytes())
+        if self.engine is None:
+            raise RuntimeError(f"엔진을 읽지 못함: {engine}")
+        self.context = self.engine.create_execution_context()
+        self.stream = ctypes.c_void_p()
+        self._check(self.cuda.cudaStreamCreate(ctypes.byref(self.stream)))
+        self.inputs, self.outputs = [], []  # (GPU 주소, CPU 배열)
+        for index in range(self.engine.num_io_tensors):
+            name = self.engine.get_tensor_name(index)
+            shape = tuple(self.engine.get_tensor_shape(name))
+            if min(shape, default=1) < 0:
+                raise RuntimeError(f"크기가 정해지지 않은 입출력은 지원하지 않음: {name} {shape}")
+            array = np.zeros(shape, trt.nptype(self.engine.get_tensor_dtype(name)))
+            pointer = ctypes.c_void_p()
+            self._check(self.cuda.cudaMalloc(ctypes.byref(pointer), ctypes.c_size_t(array.nbytes)))
+            self.context.set_tensor_address(name, pointer.value)
+            if self.engine.get_tensor_mode(name) == trt.TensorIOMode.INPUT:
+                array[...] = np.random.rand(*shape)
+                self.inputs.append((pointer, array))
+                self.input_shape = "x".join(map(str, shape))
+            else:
+                self.outputs.append((pointer, array))
+
+    @staticmethod
+    def _check(code):
+        if code != 0:
+            raise RuntimeError(f"CUDA 오류 {code}")
+
+    def _copy(self, target, source, size, direction):
+        self._check(self.cuda.cudaMemcpy(target, source, ctypes.c_size_t(size), direction))
+
+    def run(self):
+        """입력 복사 → 추론 → 출력 복사. 걸린 시간을 ms로 돌려준다."""
+        start = time.perf_counter()
+        for pointer, array in self.inputs:
+            self._copy(pointer, ctypes.c_void_p(array.ctypes.data), array.nbytes, self.TO_GPU)
+        if not self.context.execute_async_v3(self.stream.value):
+            raise RuntimeError("추론 실패")
+        self._check(self.cuda.cudaStreamSynchronize(self.stream))
+        for pointer, array in self.outputs:
+            self._copy(ctypes.c_void_p(array.ctypes.data), pointer, array.nbytes, self.TO_CPU)
+        return (time.perf_counter() - start) * 1000
+
+
+def run_paced(inference, fps, seconds):
+    """1/fps초마다 한 번씩 추론한다. 늦으면 밀린 만큼 몰아서 돌리지 않고 다음 차례부터 맞춘다."""
+    period = 1 / fps
+    latencies = []
+    skipped = 0
+    start = due = time.perf_counter()
+    while due - start < seconds:
+        time.sleep(max(0, due - time.perf_counter()))
+        latencies.append(inference.run())
+        due += period
+        while due < time.perf_counter():
+            due += period
+            skipped += 1
+    return latencies, skipped
+
+
+def measure_paced(engine, seconds, fps):
+    with Monitor() as monitor:
+        time.sleep(3)
+        idle_end = time.monotonic()
+        inference = Inference(engine)
+        run_paced(inference, fps, 3)  # 클럭이 이 부하에 맞춰 자리 잡게 한다
+        start = time.monotonic()
+        latencies, skipped = run_paced(inference, fps, seconds)
+        end = time.monotonic()
+    latencies.sort()
+    average = sum(latencies) / len(latencies)
+    return {
+        "mean_ms": round(average, 3),
+        "median_ms": round(latencies[len(latencies) // 2], 3),
+        "p99_ms": round(latencies[int(len(latencies) * 0.99)], 3),
+        "max_ms": round(latencies[-1], 3),
+        "budget_pct": round(average * fps / 10),  # 한 프레임 시간 중 추론이 쓰는 비율
+        "skipped_frames": skipped,
+        "throughput_fps": round(len(latencies) / (end - start), 1),
+        "input": inference.input_shape,
+        **summarize(monitor.between(0, idle_end), monitor.between(start, end)),
+    }
+
+
 def measure(engine, seconds):
     with Monitor() as monitor:
         time.sleep(3)
@@ -116,10 +218,13 @@ def measure(engine, seconds):
     idle = monitor.between(0, idle_end)
     # 엔진을 읽는 시간과 끝난 뒤의 값을 빼고, 추론하던 구간만 쓴다
     busy = monitor.between(end - seconds, end - 1)
+    return {**parse_trtexec(output), **summarize(idle, busy)}
+
+
+def summarize(idle, busy):
     if not idle or not busy:
         raise RuntimeError("tegrastats 값을 모으지 못함")
     return {
-        **parse_trtexec(output),
         "power_w_mean": round(mean(busy, "power_w"), 2),
         "power_w_idle": round(mean(idle, "power_w"), 2),
         "temp_c_start": idle[0]["temp_c"],
@@ -128,6 +233,7 @@ def measure(engine, seconds):
         "ram_mb_idle": round(mean(idle, "ram_mb")),
         "gpu_pct": round(mean(busy, "gpu_pct")),
         "cpu_pct": round(mean(busy, "cpu_pct")),
+        "gpu_mhz_mean": round(mean(busy, "gpu_mhz")),
         "samples": len(busy),
     }
 
@@ -149,6 +255,13 @@ def read_board():
 
 def to_row(result):
     m = result["measured"]
+    if result["target_fps"]:
+        cells = [
+            result["measured_at"][:10], result["model"], result["precision"].upper(), result["board"]["전원 모드"],
+            f"{result['target_fps']:g}", f"{m['mean_ms']:.2f} / {m['p99_ms']:.2f} / {m['max_ms']:.2f}",
+            f"{m['budget_pct']}%", str(m["skipped_frames"]), str(m["gpu_mhz_mean"]), f"{m['power_w_mean']:.1f}",
+        ]
+        return "| " + " | ".join(cells) + " |"
     cells = [
         result["measured_at"][:10], result["model"], result["precision"].upper(), m["input"],
         result["board"]["전원 모드"], f"{m['mean_ms']:.2f} / {m['p99_ms']:.2f}", f"{m['throughput_fps']:.0f}",
@@ -163,11 +276,14 @@ def main():
     parser.add_argument("onnx", type=Path)
     parser.add_argument("--precision", choices=["fp16", "fp32"], default="fp16")
     parser.add_argument("--seconds", type=int, default=30)
+    parser.add_argument("--fps", type=float, help="1초에 이 횟수만큼만 추론한다. 없으면 쉬지 않고 돌린다")
     args = parser.parse_args()
     if not args.onnx.is_file():
         parser.error(f"모델이 없음: {args.onnx}")
     if args.seconds < 5:
         parser.error("--seconds는 5 이상")
+    if args.fps is not None and not 1 <= args.fps <= 1000:
+        parser.error("--fps는 1에서 1000 사이")
 
     engine = ensure_engine(args.onnx, args.precision)
     result = {
@@ -175,11 +291,12 @@ def main():
         "model": args.onnx.stem,
         "precision": args.precision,
         "seconds": args.seconds,
+        "target_fps": args.fps,
         "board": read_board(),
-        "measured": measure(engine, args.seconds),
+        "measured": measure_paced(engine, args.seconds, args.fps) if args.fps else measure(engine, args.seconds),
     }
     RESULTS.mkdir(exist_ok=True)
-    name = f"{result['measured_at'][:19].replace(':', '')}_{result['model']}_{args.precision}.json"
+    name = f"{result['measured_at'][:19].replace(':', '')}_{result['model']}_{args.precision}{f'_{args.fps:g}fps' if args.fps else ''}.json"
     (RESULTS / name).write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     print(to_row(result))
 

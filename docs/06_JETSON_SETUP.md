@@ -73,7 +73,7 @@ sudo nmcli con up "<SSID>"
 ssh <USER>@<IP>
 ```
 
-비밀번호 없이 접속하려면 공개 키를 한 번 등록한다. 자동화 스크립트에도 필요하다. (아직 실행하지 않음)
+비밀번호 없이 접속하려면 공개 키를 한 번 등록한다. 자동화 스크립트에도 필요하다.
 
 ```powershell
 Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | ssh <USER>@<IP> "mkdir -p ~/.ssh && chmod 700 ~/.ssh && tr -d '\r' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
@@ -87,7 +87,7 @@ Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | ssh <USER>@<IP> "mkdir -p ~
 
 ```bash
 sudo nvpmodel -m 2      # 2번 = MAXN_SUPER. 재부팅을 물으면 yes
-sudo nvpmodel -q        # 현재 모드
+nvpmodel -q             # 현재 모드. 조회는 sudo가 필요 없다
 ```
 
 - 뜻: 보드가 쓸 수 있는 전력과 클럭의 상한을 정한다. 0 = 15W, 1 = 25W, 2 = MAXN_SUPER, 3 = 7W
@@ -113,7 +113,7 @@ jetson_release               # JetPack, 전원 모드, CUDA, TensorRT 버전을 
 
 - `apt upgrade`는 하지 않는다. TensorRT·CUDA 버전이 바뀌면 이전 측정값과 비교할 수 없다
 - jetson-stats 7.3.0은 패키지를 설치해도 서비스가 등록되지 않았다. `--install-service`가 따로 필요했다
-- 서비스가 `active`인데 `jtop`이 "not active"라고 하면 권한 문제일 수 있다. 설치할 때 추가된 `jtop` 그룹은 새로 로그인해야 적용된다
+- 서비스가 `active`인데 `jtop`이 "not active"라고 하면 로그아웃했다가 다시 접속한다. 설치할 때 추가된 `jtop` 그룹은 새로 로그인해야 적용된다 (다시 접속하니 열렸다)
 
 ## 8. 추론 환경 확인
 
@@ -125,6 +125,21 @@ ls /usr/src/tensorrt/bin/trtexec /usr/local/cuda/lib64/libcudart.so
 - 뜻: 파이썬에서 TensorRT를 쓸 수 있는지, 모델 변환 도구 `trtexec`와 CUDA 라이브러리가 있는지 본다
 - 확인한 값: TensorRT 10.3.0, OpenCV 4.8.0, numpy 1.21.5
 - Docker 28.2.2는 따로 설치하지 않았는데 이미 있었다
+
+## 확인 버튼
+
+2, 6, 7, 8단계의 확인을 한 번에 한다. 읽기만 하고 보드 설정은 바꾸지 않는다. 노트북의 저장소 폴더에서:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tools\board_check\check.ps1 -Board <USER>@<IP>
+```
+
+- 먼저 할 것: 5단계의 SSH 키 등록. 안 하면 실행할 때마다 비밀번호를 세 번 묻는다
+- 하는 일: 보드에 파일 복사 → 보드에서 웹 서버 실행 → 브라우저에서 `http://127.0.0.1:8090` 열기. 창을 닫거나 Ctrl+C를 누르면 서버도 꺼진다
+- 화면은 SSH 터널로만 전달된다. 보드의 서버는 보드 안(`127.0.0.1`)에서만 열려서, 같은 네트워크의 다른 사람은 볼 수 없다
+- 다른 사람에게 직접 보여 줄 때만 보드에서 `--serve --host 0.0.0.0`으로 켠다. 로그인이 없어 같은 네트워크의 누구나 볼 수 있으므로, 보드를 바꾸는 기능은 여기에 넣지 않는다
+- 보드에서 바로 쓰기: `python3 ~/board_check/board_check.py` (터미널), `--json` (측정 기록에 붙이기)
+- 기준값은 [board_check.py](../tools/board_check/board_check.py) 맨 위에서 고친다
 
 ## 버튼으로 묶을 때
 
@@ -146,4 +161,4 @@ ls /usr/src/tensorrt/bin/trtexec /usr/local/cuda/lib64/libcudart.so
 3. **실패하면 그 자리에서 멈추고** 몇 단계인지 알려 준다
 4. `sudo` 비밀번호를 스크립트에 넣지 않는다. 보드 앞의 사람이 입력한다
 
-만드는 순서는 읽기만 하는 **확인 버튼**(2, 6의 조회, 7의 조회, 8)이 먼저다. 보드를 바꾸지 않아 안전하고, 팀원 보드가 같은 상태인지 바로 비교할 수 있다. **설정 버튼**(6, 7)은 그다음이다.
+읽기만 하는 **확인 버튼**을 먼저 만들었다. 보드를 바꾸지 않아 안전하고, 팀원 보드가 같은 상태인지 바로 비교할 수 있다. **설정 버튼**(6, 7)은 그다음이다.
