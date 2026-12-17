@@ -1,0 +1,61 @@
+{
+  "measured_at": "2026-12-17T11:22:13+09:00",
+  "model": "yolo26n",
+  "precision": "fp16",
+  "seconds": 60,
+  "target_fps": 30.0,
+  "cpu_load_cores": 4,
+  "board": {
+    "ok": true,
+    "L4T 버전": "36.4.4",
+    "전원 모드": "MAXN_SUPER",
+    "TensorRT (Python)": "10.3.0",
+    "OpenCV / numpy": "OpenCV 4.8.0 / numpy 1.21.5",
+    "trtexec": "/usr/src/tensorrt/bin/trtexec",
+    "CUDA 라이브러리": "/usr/local/cuda/lib64/libcudart.so",
+    "jtop": "active",
+    "시각 동기화": "동기화됨",
+    "저장 공간": "34.3 GB 남음"
+  },
+  "measured": {
+    "mean_ms": 13.72,
+    "median_ms": 13.713,
+    "p99_ms": 13.908,
+    "max_ms": 14.226,
+    "budget_pct": 41,
+    "skipped_frames": 0,
+    "overcurrent_events": 0,
+    "throughput_fps": 30.0,
+    "input": "1x3x640x640",
+    "power_w_mean": 6.95,
+    "power_w_idle": 3.13,
+    "temp_c_start": 43.75,
+    "temp_c_max": 48.906,
+    "ram_mb_max": 1585,
+    "ram_mb_idle": 1380,
+    "gpu_pct": 40,
+    "cpu_pct": 68,
+    "gpu_mhz_mean": 306,
+    "samples": 119,
+    "timeline": [
+      {
+        "from_s": 0,
+        "mean_ms": 13.72,
+        "p99_ms": 13.93,
+        "temp_c_max": 47.375,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 6.94,
+        "cpu_pct": 68
+      },
+      {
+        "from_s": 30,
+        "mean_ms": 13.72,
+        "p99_ms": 13.87,
+        "temp_c_max": 48.906,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 6.97,
+        "cpu_pct": 68
+      }
+    ]
+  }
+}

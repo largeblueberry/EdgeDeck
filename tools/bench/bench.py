@@ -6,6 +6,8 @@
   python3 bench.py models/yolo26n.onnx --fps 30           1초에 30번만 추론
   python3 bench.py models/yolo26n.onnx --fps 30 --cpu-load 4 --seconds 600
                                                           CPU 코어 4개를 함께 채우고 10분
+  python3 bench.py models/yolo26n.onnx --cpu-load 6 --seconds 600
+                                                          최대 속도 + CPU 전부. 가장 나쁜 조건
 
 모델 추론만 잰다 (입력은 무작위 값). 카메라 읽기, 전처리, 후처리는 들어가지 않는다.
 --fps가 없으면 쉬지 않고 돌려 최대 속도를 잰다. 부하가 낮으면 보드가 GPU 클럭을 내려
@@ -16,6 +18,7 @@ import argparse
 import ctypes
 import json
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -105,7 +108,9 @@ class CpuLoad:
 
 
 def read_overcurrent():
-    return sum(int(path.read_text()) for path in Path("/sys/class/hwmon").glob(OC_COUNTERS))
+    """세는 파일이 없으면 0이 아니라 None. "없었다"와 "재지 못했다"를 구분한다."""
+    counters = list(Path("/sys/class/hwmon").glob(OC_COUNTERS))
+    return sum(int(path.read_text()) for path in counters) if counters else None
 
 
 class Monitor:
@@ -195,11 +200,11 @@ class Inference:
 
 
 def run_paced(inference, fps, seconds):
-    """1/fps초마다 한 번씩 추론한다. 늦으면 밀린 만큼 몰아서 돌리지 않고 다음 차례부터 맞춘다.
+    """1/fps초마다 한 번씩 추론한다. fps가 없으면 쉬지 않고 돌린다. 늦으면 밀린 만큼 몰아서 돌리지 않고 다음 차례부터 맞춘다.
 
     (끝난 시각, 걸린 ms) 목록과 건너뛴 횟수를 돌려준다.
     """
-    period = 1 / fps
+    period = 1 / fps if fps else 0
     runs = []
     skipped = 0
     start = due = time.perf_counter()
@@ -207,6 +212,9 @@ def run_paced(inference, fps, seconds):
         time.sleep(max(0, due - time.perf_counter()))
         elapsed_ms = inference.run()
         runs.append((time.monotonic(), elapsed_ms))
+        if not period:
+            due = time.perf_counter()
+            continue
         due += period
         while due < time.perf_counter():
             due += period
@@ -258,9 +266,9 @@ def measure_paced(engine, seconds, fps, cpu_load):
         "median_ms": round(percentile(latencies, 0.5), 3),
         "p99_ms": round(percentile(latencies, 0.99), 3),
         "max_ms": round(max(latencies), 3),
-        "budget_pct": round(average * fps / 10),  # 한 프레임 시간 중 추론이 쓰는 비율
+        "budget_pct": round(average * fps / 10) if fps else None,  # 한 프레임 시간 중 추론이 쓰는 비율
         "skipped_frames": skipped,
-        "overcurrent_events": read_overcurrent() - overcurrent,
+        "overcurrent_events": None if overcurrent is None else read_overcurrent() - overcurrent,
         "throughput_fps": round(len(latencies) / (end - start), 1),
         "input": inference.input_shape,
         **summarize(monitor.between(0, idle_end), monitor.between(start, end)),
@@ -314,12 +322,12 @@ def read_board():
 
 def to_row(result):
     m = result["measured"]
-    if result["target_fps"]:
+    if result["target_fps"] or result["cpu_load_cores"]:
         cells = [
             result["measured_at"][:10], result["model"], result["precision"].upper(), result["board"]["전원 모드"],
-            f"{result['target_fps']:g}", str(result["cpu_load_cores"]), str(result["seconds"]), f"{m['mean_ms']:.2f} / {m['p99_ms']:.2f} / {m['max_ms']:.2f}",
-            f"{m['budget_pct']}%", str(m["skipped_frames"]), str(m["gpu_mhz_mean"]), str(m["cpu_pct"]),
-            f"{m['power_w_mean']:.1f}", f"{m['temp_c_start']:.0f} → {m['temp_c_max']:.0f}", str(m["overcurrent_events"]),
+            f"{result['target_fps']:g}" if result["target_fps"] else f"최대 ({m['throughput_fps']:.0f})", str(result["cpu_load_cores"]), str(result["seconds"]), f"{m['mean_ms']:.2f} / {m['p99_ms']:.2f} / {m['max_ms']:.2f}",
+            f"{m['budget_pct']}%" if result["target_fps"] else "-", str(m["skipped_frames"]), str(m["gpu_mhz_mean"]), str(m["cpu_pct"]),
+            f"{m['power_w_mean']:.1f}", f"{m['temp_c_start']:.0f} → {m['temp_c_max']:.0f}", "안 잼" if m["overcurrent_events"] is None else str(m["overcurrent_events"]),
         ]
         return "| " + " | ".join(cells) + " |"
     cells = [
@@ -337,7 +345,7 @@ def main():
     parser.add_argument("--precision", choices=["fp16", "fp32"], default="fp16")
     parser.add_argument("--seconds", type=int, default=30)
     parser.add_argument("--fps", type=float, help="1초에 이 횟수만큼만 추론한다. 없으면 쉬지 않고 돌린다")
-    parser.add_argument("--cpu-load", type=int, default=0, choices=range(0, 7), help="함께 100%%로 채울 CPU 코어 수. --fps와 같이 쓴다")
+    parser.add_argument("--cpu-load", type=int, default=0, choices=range(0, 7), help="함께 100%%로 채울 CPU 코어 수")
     args = parser.parse_args()
     if not args.onnx.is_file():
         parser.error(f"모델이 없음: {args.onnx}")
@@ -345,8 +353,6 @@ def main():
         parser.error("--seconds는 5 이상")
     if args.fps is not None and not 1 <= args.fps <= 1000:
         parser.error("--fps는 1에서 1000 사이")
-    if args.cpu_load and args.fps is None:
-        parser.error("--cpu-load는 --fps와 같이 쓴다")
 
     engine = ensure_engine(args.onnx, args.precision)
     result = {
@@ -357,7 +363,7 @@ def main():
         "target_fps": args.fps,
         "cpu_load_cores": args.cpu_load,
         "board": read_board(),
-        "measured": measure_paced(engine, args.seconds, args.fps, args.cpu_load) if args.fps else measure(engine, args.seconds),
+        "measured": measure_paced(engine, args.seconds, args.fps, args.cpu_load) if args.fps or args.cpu_load else measure(engine, args.seconds),
     }
     RESULTS.mkdir(exist_ok=True)
     name = f"{result['measured_at'][:19].replace(':', '')}_{result['model']}_{args.precision}{f'_{args.fps:g}fps' if args.fps else ''}{f'_cpu{args.cpu_load}' if args.cpu_load else ''}.json"
@@ -366,6 +372,8 @@ def main():
 
 
 if __name__ == "__main__":
+    # 밖에서 멈추라고 하면 바로 죽지 않고, 켜 둔 부하와 tegrastats를 정리한 뒤 끝낸다
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit("측정을 멈춤"))
     try:
         main()
     except RuntimeError as error:
