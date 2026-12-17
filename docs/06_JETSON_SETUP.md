@@ -126,6 +126,31 @@ ls /usr/src/tensorrt/bin/trtexec /usr/local/cuda/lib64/libcudart.so
 - 확인한 값: TensorRT 10.3.0, OpenCV 4.8.0, numpy 1.21.5
 - Docker 28.2.2는 따로 설치하지 않았는데 이미 있었다
 
+## 9. 로그를 남기고, 접속을 끊어도 돌게 하기
+
+보드에서 한 번만 실행한다.
+
+```bash
+sudo mkdir -p /etc/systemd/journald.conf.d
+printf '[Journal]\nStorage=persistent\nSystemMaxUse=200M\n' | sudo tee /etc/systemd/journald.conf.d/10-persistent.conf
+sudo systemctl restart systemd-journald
+sudo journalctl --flush
+sudo loginctl enable-linger "$USER"
+```
+
+- 뜻: 시스템 로그를 메모리가 아니라 저장 장치에 최대 200MB까지 남긴다. 마지막 줄은 SSH를 끊어도 내 서비스가 계속 돌게 한다
+- 왜: 처음 상태에서는 재부팅하면 시스템 로그가 사라졌다. 갑자기 꺼진 이유를 나중에 볼 수 없다
+- 확인:
+
+```bash
+journalctl --disk-usage && ls -d /var/log/journal     # 폴더가 보이면 성공
+loginctl show-user "$USER" -p Linger                  # Linger=yes
+journalctl --list-boots                               # 다음 재부팅 뒤 두 줄 이상이면 성공
+```
+
+- 한계: 전원이 갑자기 꺼지면 마지막 몇 분의 기록은 사라질 수 있다
+- 되돌리기: `sudo rm /etc/systemd/journald.conf.d/10-persistent.conf`, `sudo loginctl disable-linger "$USER"`
+
 ## 확인 버튼
 
 2, 6, 7, 8단계의 확인을 한 번에 한다. 읽기만 하고 보드 설정은 바꾸지 않는다. 노트북의 저장소 폴더에서:
