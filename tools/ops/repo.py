@@ -3,6 +3,7 @@
 배포하는 것은 언제나 GitHub의 main이다. 노트북이 어느 브랜치에 있는지는 상관없다. 시험할 때만 지금 커밋을 보낸다.
 """
 import functools
+import json
 import os
 import subprocess
 import sys
@@ -77,6 +78,21 @@ def read_about(release):
         return git("show", f"{release}:{DEPLOYED}/ABOUT.md") if release else None
     except BoardError:  # 설명을 쓰기 전의 버전이거나 이 노트북에 없는 커밋
         return None
+
+
+def read_program(commit):
+    """그 버전의 프로그램이 무엇을 필요로 하는지(robot/program.json)."""
+    try:
+        wanted = json.loads(git("show", f"{commit}:{DEPLOYED}/program.json"))
+        needs, engine = wanted.get("needs", []), wanted.get("engine")
+        # 엔진은 폴더 없이 이름만 적는다. 보드의 다른 파일을 가리키지 못하게 한다
+        if not isinstance(needs, list) or engine is not None and Path(engine).name != engine:
+            raise ValueError
+        return {"needs": [str(name) for name in needs], "engine": engine}
+    except BoardError:  # 이 파일이 생기기 전의 버전. 모두 TensorRT로 추론했다
+        return {"needs": ["tensorrt"], "engine": "yolo26n_fp16.engine"}
+    except (ValueError, AttributeError, TypeError):
+        raise BoardError('robot/program.json을 읽을 수 없습니다. {"needs": ["tensorrt"], "engine": "파일 이름"} 모양인지 확인하세요.') from None
 
 
 def is_trial(commit):

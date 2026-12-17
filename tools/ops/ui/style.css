@@ -151,7 +151,7 @@ main {
 }
 .panel + .panel { margin-top: 20px; }
 .columns > .panel + .panel { margin-top: 0; }
-.columns + .panel, #board-body, #changes-panel + .columns { margin-top: 20px; }
+.columns + .panel, #mode-panel:not([hidden]) + #board-body, #changes-panel + .columns { margin-top: 20px; }
 #lost { font-weight: 600; margin: 4px 0; }
 #changes-about { padding: 6px 0 8px; }
 .panel > ul > li, .panel .log > li, .choice { border-top: 1px solid var(--line); padding: 12px 0; }

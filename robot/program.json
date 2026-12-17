@@ -1,0 +1,4 @@
+{
+  "needs": ["tensorrt"],
+  "engine": "yolo26n_fp16.engine"
+}

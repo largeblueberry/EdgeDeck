@@ -24,9 +24,10 @@ export const loadBoard = () => call("/api/board");
 export const loadHelp = () => call("/api/help");
 export const findUpdate = () => call("/api/update");
 export const startUpdate = () => post("/api/update");
-export const isRunning = () => call("/api/name").then(() => true, () => false);
+/** 켤 때마다 달라지는 값. 꺼져 있으면 null. */
+export const serverStarted = () => call("/api/name").then(body => body.started, () => null);
 export const loadJob = () => call("/api/job");
-export const startAction = action => post("/api/do/" + action);
+export const startAction = (action, commit) => post("/api/do/" + action, { commit });
 export const startModeChange = (mode, password) => post("/api/mode", { mode, password });
 export const prepareQuestion = run => call("/api/ask/" + run);
 export const askInTerminal = (tool, run, text) => post("/api/ask", { tool, run, text });

@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""Jetson 상태 확인. 읽기만 하고 보드 설정은 바꾸지 않는다.
+"""보드 상태 확인. 읽기만 하고 보드 설정은 바꾸지 않는다.
+
+Jetson이 아니면(라즈베리파이 등) Jetson에만 있는 항목을 뺀다.
 
   python3 board_check.py           터미널에 출력 (모두 통과하면 종료 코드 0, 아니면 1)
   python3 board_check.py --json    JSON으로 출력 (측정 기록에 붙이는 용도)
@@ -28,7 +30,7 @@ from pathlib import Path
 EXPECTED_L4T = "36.4.4"
 EXPECTED_POWER_MODE = "MAXN_SUPER"
 EXPECTED_TENSORRT = "10.3.0"
-MIN_FREE_GB = 10
+MIN_FREE_GB = 10 if Path("/etc/nv_tegra_release").exists() else 3  # 기록만 최대 2 GB를 쓴다. Jetson은 모델과 엔진도 둔다
 
 # NVIDIA의 JetPack Archive에서 옮긴 짝 (2026-12-17). 보드에는 JetPack 번호가 따로 적혀 있지 않다
 JETPACK_BY_L4T = {
@@ -117,13 +119,23 @@ def check_jtop():
         return False, "active, 하지만 이 계정은 접근 권한이 없음"
     return True, state
 
+def check_voltage():
+    """라즈베리파이는 전압이 모자라면 느려지거나 꺼진다. 어댑터나 케이블이 약할 때 흔하다."""
+    flags = int(run("vcgencmd", "get_throttled").split("=")[1], 16)
+    if flags & 1:
+        return False, "지금 전압이 부족함"
+    if flags & 1 << 16:
+        return False, "켠 뒤로 전압이 부족했던 적이 있음"
+    return True, "부족했던 적 없음"
+
+
 def check_disk():
     free_gb = shutil.disk_usage("/").free / 1024**3
     return free_gb >= MIN_FREE_GB, f"{free_gb:.1f} GB 남음"
 
 
 # (이름, 함수, 실패했을 때 할 일)
-CHECKS = [
+JETSON_CHECKS = [
     ("L4T 버전", check_l4t, f"팀 기준은 {EXPECTED_L4T}. SD 카드 이미지 버전을 확인"),
     ("전원 모드", check_power_mode, f"팀 기준은 {EXPECTED_POWER_MODE}. 번호는 /etc/nvpmodel.conf에서 찾아 sudo nvpmodel -m 번호"),
     ("TensorRT (Python)", check_tensorrt, "sudo apt install -y python3-libnvinfer. 버전이 어긋났으면 pip로 설치한 tensorrt를 지운다"),
@@ -132,9 +144,20 @@ CHECKS = [
     ("trtexec", check_trtexec, "JetPack의 TensorRT 패키지를 확인"),
     ("CUDA 라이브러리", check_cuda, "JetPack의 CUDA 패키지를 확인"),
     ("jtop", check_jtop, "sudo jtop --install-service 실행 후 로그아웃했다가 다시 접속"),
+]
+COMMON_CHECKS = [
     ("시각 동기화", check_time_sync, "인터넷 연결 확인 후 sudo timedatectl set-ntp true"),
     ("저장 공간", check_disk, f"{MIN_FREE_GB} GB 이상 필요. sudo apt clean"),
 ]
+PI_CHECKS = [("전원 전압", check_voltage, "5V 3A 어댑터와 굵은 케이블로 바꾼다. USB 장치가 많으면 전원이 따로 있는 허브를 쓴다")]
+
+
+def is_jetson():
+    return Path("/etc/nv_tegra_release").exists()
+
+
+def select_checks():
+    return (JETSON_CHECKS if is_jetson() else []) + (PI_CHECKS if shutil.which("vcgencmd") else []) + COMMON_CHECKS
 
 
 # --- 참고 값: 통과/실패가 없다 ---
@@ -211,22 +234,45 @@ def cuda():
         return packages(r"cuda-(toolkit|runtime)-\d+-\d+")
 
 
+TTY = Path("/sys/class/tty")
+
+
+def serial_devices():
+    """USB로 연결된 직렬 장치. MCU 보드(Arduino, ESP32, STM32 등)가 대개 이렇게 보인다. 핀에 직접 이은 것은 보이지 않는다."""
+    names = []
+    for tty in (*TTY.glob("ttyUSB*"), *TTY.glob("ttyACM*")):
+        try:
+            folder = (tty / "device").resolve()
+            product = next((parent / "product" for parent in (folder, *folder.parents) if (parent / "product").is_file()), None)
+            names.append(product.read_text(encoding="utf-8", errors="replace").strip() if product else tty.name)
+        except OSError:  # 읽는 사이에 뽑혔다
+            pass
+    return ", ".join(sorted(names)) or None  # 꽂는 순서에 따라 바뀌는 번호는 넣지 않는다
+
+
+def board_model():
+    try:
+        model = Path("/proc/device-tree/model").read_text().strip("\0\n")
+    except OSError:
+        return platform.machine()
+    return model.replace("NVIDIA ", "").replace("Engineering Reference Developer Kit ", "")
+
+
 def read_versions():
-    l4t = check_l4t()[1]
-    model = Path("/proc/device-tree/model").read_text().strip("\0\n")
-    ubuntu = re.search(r'PRETTY_NAME="Ubuntu ([\d.]+)', Path("/etc/os-release").read_text())
+    system = re.search(r'PRETTY_NAME="(.+)"', Path("/etc/os-release").read_text())
     docker = re.search(r"[\d.]+", first_line("docker", "--version") or "")
     ros = sorted(path.name.capitalize() for path in Path("/opt/ros").glob("*"))
+    jetson, l4t = is_jetson(), check_l4t()[1] if is_jetson() else None
     groups = {
         "보드": {
-            "모델": model.replace("NVIDIA ", "").replace("Engineering Reference Developer Kit ", ""),
-            "JetPack": JETPACK_BY_L4T.get(l4t, "표에 없는 버전"), "L4T": l4t,
-            "Ubuntu": ubuntu and ubuntu.group(1), "커널": platform.release(),
+            "모델": board_model(),
+            **({"JetPack": JETPACK_BY_L4T.get(l4t, "표에 없는 버전"), "L4T": l4t} if jetson else {}),
+            "운영체제": system and system.group(1), "커널": platform.release(), "USB 직렬 장치(MCU)": serial_devices(),
         },
-        "GPU와 추론": {
+        **({"GPU와 추론": {
             "CUDA": cuda(), "cuDNN": packages(r"libcudnn\d+(-cuda-\d+)?"),
             "TensorRT": packages(TENSORRT) or python_package("tensorrt"), "VPI": packages(r"libnvvpi\d+"),
-        },
+        }} if jetson else {}),
         "Python": {
             "Python": platform.python_version(), "numpy": python_package("numpy"), "OpenCV": opencv(),
             "PyTorch": python_package("torch"),
@@ -234,7 +280,7 @@ def read_versions():
         },
         "로봇과 컨테이너": {
             "ROS 2": ", ".join(ros) or None, "Docker": docker and docker.group(),
-            "NVIDIA Container Toolkit": packages("nvidia-container-toolkit"), "jtop": python_package("jetson-stats"),
+            **({"NVIDIA Container Toolkit": packages("nvidia-container-toolkit"), "jtop": python_package("jetson-stats")} if jetson else {}),
         },
     }
     return [{"group": group, "name": name, "value": value} for group, items in groups.items() for name, value in items.items()]
@@ -243,7 +289,7 @@ def read_versions():
 def collect():
     """모든 검사를 돌려 결과를 dict 하나로 모은다. 터미널·JSON·웹이 같은 결과를 쓴다."""
     checks = []
-    for name, function, fix in CHECKS:
+    for name, function, fix in select_checks():
         try:
             ok, value = function()
         except Exception as error:  # 하나가 실패해도 나머지 검사는 계속한다
@@ -262,6 +308,7 @@ def collect():
         versions = []
     return {
         "board": socket.gethostname(),
+        "jetson": is_jetson(),
         "checked_at": datetime.now().astimezone().isoformat(timespec="milliseconds"),
         "ok": all(item["ok"] for item in checks),
         "checks": checks,
@@ -334,7 +381,7 @@ def serve(host, port):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Jetson 상태 확인 (읽기 전용)")
+    parser = argparse.ArgumentParser(description="보드 상태 확인 (읽기 전용)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--json", action="store_true", help="JSON으로 출력")
     mode.add_argument("--serve", action="store_true", help="웹 화면을 띄운다")

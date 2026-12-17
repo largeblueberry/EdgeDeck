@@ -68,3 +68,14 @@
 - 링크: [ByteTrack 이슈 329](https://github.com/FoundationVision/ByteTrack/issues/329)
 - 원문: `The engine plan file is not compatible with this version of TensorRT, expecting library version 7.2.3 got 7.2.2, please rebuild.`
 - 뜻: 세 번째 자리만 달라도 거절한다. NVIDIA 문서가 아니라 사용자가 올린 오류 문장이고, 우리 보드에서 재현하지는 않았다
+
+### S10. 라즈베리파이의 전압 부족 표시
+- 링크: [graphics-utilities.adoc](https://github.com/raspberrypi/documentation/blob/master/documentation/asciidoc/computers/os/graphics-utilities.adoc)
+- 위치: `get_throttled` → Bit meanings 표
+- 원문: `0 | 0x1 | Undervoltage detected`, `16 | 0x10000 | Undervoltage has occurred`
+
+### S11. 라즈베리파이가 스스로 느려지는 온도
+- 링크: [frequency-management.adoc](https://github.com/raspberrypi/documentation/blob/master/documentation/asciidoc/computers/raspberry-pi/frequency-management.adoc)
+- 위치: 첫머리, 둘째 문단
+- 원문: "When the core temperature is between 80°C and 85°C, the Arm cores will be progressively throttled back."
+- 쓰는 곳: 75 °C부터 알린다. 여유 5 °C는 우리가 정한 값이다

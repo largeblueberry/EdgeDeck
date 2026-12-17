@@ -20,7 +20,23 @@ def check_engine(engine, tensorrt):
     if made == tensorrt:
         return {**check, "value": f"TensorRT {made}로 만듦. 지금과 같음"}
     differs = made.split(".")[:3] != tensorrt.split(".")[:3]
+    if not differs and tensorrt.count(".") == 2:  # JetPack 5의 패키지는 세 자리만 알려 준다
+        return {**check, "value": f"TensorRT {made}로 만듦. 지금 {tensorrt}와 같음 (세 자리까지 비교)"}
     return {**check, "ok": False, "value": f"TensorRT {made}로 만들었는데 지금은 {tensorrt}", "fix": REBUILD, "blocks_deploy": differs}
+
+
+def check_needs(program, report):
+    """프로그램이 필요하다고 적은 것 중 이 보드에 없거나 확인할 줄 모르는 것. Android 매니페스트의 uses-feature와 같다.
+
+    Jetson에서 TensorRT가 쓸 수 있는 상태인지는 board_check의 "TensorRT (Python)"이 본다. 여기서 또 말하지 않는다.
+    """
+    check = {"name": "프로그램이 필요한 것", "ok": False}
+    if "tensorrt" in program["needs"] and not report["jetson"]:
+        return [{**check, "value": "TensorRT. 이 보드에는 없음 (Jetson에만 있음)", "blocks_deploy": True,
+                 "fix": "이 보드에서 돌 프로그램을 배포해야 합니다. 필요한 것은 robot/program.json에 적습니다."}]
+    unknown = [name for name in program["needs"] if name != "tensorrt"]
+    return [{**check, "value": f"{', '.join(unknown)}. 이 도구가 확인할 줄 모르는 이름", "blocks_deploy": False,
+             "fix": "보드에 있는지 직접 확인하세요. 잘못 적었다면 robot/program.json을 고치세요."}] if unknown else []
 
 
 def check_linger(linger):

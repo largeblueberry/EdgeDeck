@@ -15,7 +15,7 @@ sys.path[:0] = [str(OPS), str(OPS.parent / "board_check"), str(OPS.parent / "ben
 import board
 import board_check
 import board_side
-from environment import check_engine, find_changes
+from environment import check_engine, check_needs, find_changes
 
 JETPACK_5 = """installed\tlibcudnn8\t8.6.0.166-1
 installed\tcuda-toolkit-11-4\t11.4.19-1
@@ -63,14 +63,51 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(self.check("7.2.2.3", "7.2.3.4"), (False, True))
         self.assertEqual(self.check("10.3.0.30", "10.3.0.31"), (False, False))
         self.assertEqual(self.check(None, "10.3.0.30"), (True, False), "읽지 못한 것으로 막지 않는다")
+        self.assertEqual(self.check("8.5.2.2", "8.5.2"), (True, False), "JetPack 5는 세 자리만 알려 준다")
+        self.assertEqual(self.check("8.5.2.2", "8.6.2"), (False, True))
         self.assertEqual(self.check(None, "10.3.0.30", found=False), (False, True))
 
     def test_version_in_file(self):
         head = bytes.fromhex("66747274000000000100000000000000acbe8000000000000a03001e")  # 실제 엔진의 앞부분
         for content, expected in ((head + b"rest", "10.3.0.30"), (b"x" * 100, None), (b"ftrt", None)):
-            with tempfile.TemporaryDirectory() as folder, patch.object(board_side, "ENGINE", Path(folder) / "a.engine"):
-                board_side.ENGINE.write_bytes(content)
-                self.assertEqual(board_side.engine_version(), expected)
+            with tempfile.TemporaryDirectory() as folder, open(Path(folder) / "a.engine", "wb") as file:
+                file.write(content)
+                file.flush()
+                self.assertEqual(board_side.engine_version(file.name), expected)
+        self.assertIsNone(board_side.engine_version("없는 파일"))
+
+
+class OtherBoardTest(unittest.TestCase):
+    def test_program_is_blocked_only_where_it_cannot_run(self):
+        inference, sensor = {"needs": ["tensorrt"], "engine": "a"}, {"needs": [], "engine": None}
+        result = [any(item["blocks_deploy"] for item in check_needs(program, {"jetson": jetson})) for program in (inference, sensor) for jetson in (True, False)]
+        self.assertEqual(result, [False, True, False, False])
+
+    def test_unknown_need_is_not_called_present(self):
+        unknown, = check_needs({"needs": ["lidar"]}, {"jetson": True})
+        self.assertEqual((unknown["ok"], unknown["blocks_deploy"]), (False, False))
+        self.assertIn("lidar", unknown["value"])
+
+    def test_serial_devices(self):
+        """뽑히는 중이거나 이름이 깨진 장치 하나 때문에 나머지를 잃지 않는다."""
+        with tempfile.TemporaryDirectory() as folder, patch.object(board_check, "TTY", Path(folder)):
+            for name, product in (("ttyACM0", b"Arduino Uno\n"), ("ttyUSB0", b"CP2102 \xff"), ("ttyS0", b"x"), ("ttyUSB1", b"gone")):
+                (Path(folder) / name / "device").mkdir(parents=True)
+                (Path(folder) / name / "device/product").write_bytes(product)
+            read = Path.read_text
+
+            def unplugged(path, *args, **kwargs):
+                if "ttyUSB1" in str(path):
+                    raise OSError("뽑힘")
+                return read(path, *args, **kwargs)
+            with patch.object(Path, "read_text", unplugged):
+                self.assertEqual(board_check.serial_devices(), "Arduino Uno, CP2102 \ufffd")
+
+    def test_voltage_flags(self):
+        """비트의 뜻은 라즈베리파이 문서의 get_throttled 표를 따른다."""
+        for flags, ok in (("0x0", True), ("0x50005", False), ("0x50000", False), ("0x80000", True)):
+            with patch.object(board_check, "run", return_value=f"throttled={flags}"):
+                self.assertEqual(board_check.check_voltage()[0], ok, flags)
 
 
 class DeployCommandTest(unittest.TestCase):

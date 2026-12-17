@@ -5,14 +5,18 @@ from pathlib import Path
 THERMAL = Path("/sys/class/thermal")
 MEMORY = Path("/proc/meminfo")
 GPU_CLOCK = Path("/sys/class/devfreq/17000000.gpu/cur_freq")
+ZONES = ("tj-thermal", "cpu-thermal")  # Jetson은 칩에서 가장 뜨거운 곳, 라즈베리파이는 CPU
 
 
 def find_hottest_zone():
-    """tj-thermal은 칩에서 가장 뜨거운 곳의 온도다. 하나만 읽어 시간을 아낀다."""
+    """하나만 읽어 시간을 아낀다."""
+    found = {}
     for zone in THERMAL.glob("thermal_zone*"):
-        if (zone / "type").read_text().strip() == "tj-thermal":
-            return zone / "temp"
-    return None
+        try:
+            found[(zone / "type").read_text().strip()] = zone / "temp"
+        except (OSError, ValueError, TypeError):  # 하나를 못 읽어도 나머지에서 찾는다
+            pass
+    return next((found[name] for name in ZONES if name in found), None)
 
 
 class BoardState:

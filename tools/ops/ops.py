@@ -21,12 +21,12 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from repo import REPO, changes, describe, fetch, is_trial, latest, pack, read_about, trial  # board보다 먼저: 여기서 경로를 더한다
+from repo import REPO, changes, describe, fetch, is_trial, latest, pack, read_about, read_program, trial  # board보다 먼저: 여기서 경로를 더한다
 from board import NO_WINDOW, SSH_OPTIONS, BoardError, change_power_mode, load_address, save_address
 import handoff
 from analyze import analyze
 from board_side import parse_lines
-from environment import changes_text, check_engine, check_linger, find_changes
+from environment import changes_text, check_engine, check_linger, check_needs, find_changes
 from explain import explain_reason, explain_run, explain_state
 
 BOARD_SIDE = Path(__file__).with_name("board_side.py")
@@ -34,7 +34,8 @@ BOARD_CHECK = REPO / "tools/board_check/board_check.py"
 SSH_TRIES = 3
 
 # board_check 항목 중 배포를 막는 것: 이대로는 돌지 못하는 것만. 팀 기준과 다른 것은 알리기만 한다
-BLOCKING = ("TensorRT (Python)", "CUDA 라이브러리", "저장 공간")
+BLOCKING = ("저장 공간",)
+BLOCKING_TENSORRT = ("TensorRT (Python)", "CUDA 라이브러리")  # 프로그램이 TensorRT를 쓸 때만
 
 
 class Unreachable(BoardError):
@@ -47,7 +48,7 @@ def explain_connection(error):
     """처음 쓰는 사람은 전원보다 접속 준비에서 막힌다. 고칠 곳이 다르므로 나눠서 말한다."""
     if "Host key verification failed" in error:
         return "이 보드에 처음 접속합니다. 터미널에서 'ssh 계정@주소'로 한 번 접속해 yes라고 답한 뒤 다시 열어 주세요. 전에 쓰던 주소라면 보드가 바뀐 것일 수 있습니다."
-    if "Permission denied" in error:
+    if "Permission denied (" in error:  # 괄호가 없으면 방화벽이 막은 것이다
         return "보드가 이 노트북을 모릅니다. SSH 키를 등록해야 합니다. 방법은 tools/ops/README.md의 준비 3번에 있습니다."
     if "Connection refused" in error:
         return "보드는 켜져 있는데 SSH 접속을 받지 않습니다. 켜지는 중이면 잠시 기다리세요."
@@ -65,7 +66,9 @@ def ssh(address, command, stdin, timeout):
         if not (result.returncode == 255 and b"Bad address" in result.stderr):
             break
     if result.returncode == 255:
-        raise Unreachable(explain_connection(result.stderr.decode("utf-8", "replace")))
+        error = result.stderr.decode("utf-8", "replace")
+        answered = "Permission denied (" in error or "Host key verification failed" in error  # 보드에 닿았지만 들어가지 못했다
+        raise (BoardError if answered else Unreachable)(explain_connection(error))
     return result
 
 
@@ -100,7 +103,7 @@ def read_state(address):
     warning = next((run["ended"]["title"] for run in runs
                     if not run["live"] and run["release"] == back and run["ended"]["level"] == "bad"), None)
     return {
-        **explain_state(status), "running": status["running"], "power_mode": status["power_mode"], "power_modes": status["power_modes"], "current": {**describe(current), "trial": is_trial(current)} if current else None,
+        **explain_state(status), "running": status["running"], "power_mode": status["power_mode"], "power_modes": status["power_modes"], "jetson": status["jetson"], "current": {**describe(current), "trial": is_trial(current)} if current else None,
         "rollback_to": {**describe(back), "warning": warning} if back else None,
         "latest": target, "changes": changes(current, target["commit"]) if current and target else None,
         "runs": runs, "history": history[::-1],
@@ -110,14 +113,22 @@ def read_state(address):
 _board = None  # 마지막으로 읽은 보드 환경. AI에게 넘길 글에 쓴다
 
 
-def read_board(address):
-    """보드에 무엇이 깔려 있고 돌릴 수 있는 상태인지. 약 2초 걸려서 화면이 필요할 때만 부른다."""
+def read_board(address, commit=None):
+    """보드에 무엇이 깔려 있고 돌릴 수 있는 상태인지. 약 2초 걸려서 화면이 필요할 때만 부른다.
+
+    commit은 배포할 버전. 없으면 배포 버튼이 보낼 버전으로 판단한다.
+    """
     global _board
-    report, ready = on_board(address, "--json", script=BOARD_CHECK, timeout=60), on_board(address, "preflight")
+    program = read_program(commit or (latest() or {}).get("commit"))
+    report = on_board(address, "--json", script=BOARD_CHECK, timeout=60)
+    ready = on_board(address, "preflight", *([program["engine"]] if program["engine"] else []))
     tensorrt = next((item["value"] for item in report["versions"] if item["name"] == "TensorRT"), None)
     for item in report["checks"]:
-        item["blocks_deploy"] = item["name"] in BLOCKING
-    report["checks"] += [check_engine(ready["engine"], tensorrt), check_linger(ready["linger"])]
+        item["blocks_deploy"] = item["name"] in BLOCKING or "tensorrt" in program["needs"] and item["name"] in BLOCKING_TENSORRT
+    report["checks"] += check_needs(program, report)
+    if report["jetson"] and ready["engine"]:
+        report["checks"].append(check_engine(ready["engine"], tensorrt))
+    report["checks"].append(check_linger(ready["linger"]))
     _board = {**report, "measuring": ready["measuring"], "releases": ready["releases"],
               "good": ready["good"], "changes": find_changes(ready["good"], report["versions"])}
     return _board
@@ -127,7 +138,7 @@ def read_log(address, run):
     """실행 하나의 기록 전체를 gzip으로 받는다."""
     if not re.fullmatch(r"[0-9a-f-]+", run):
         raise BoardError("없는 실행 번호입니다.")
-    result = ssh(address, f"nice -n 19 gzip -c ~/robot/logs/{run}/infer.jsonl", None, timeout=120)
+    result = ssh(address, f"nice -n 19 gzip -c ~/robot/logs/{run}/*.jsonl", None, timeout=120)
     if result.returncode != 0:
         raise BoardError("기록을 찾을 수 없습니다. 오래돼서 지워졌을 수 있습니다.")
     return result.stdout
@@ -174,7 +185,7 @@ def deploy(address, say, target):
         raise BoardError("배포할 버전을 찾지 못했습니다. 저장소를 git clone으로 받았는지 확인하세요.")
     commit = target["commit"]
     say("보드를 점검하는 중")
-    report = read_board(address)
+    report = read_board(address, commit)
     failed = [item for item in report["checks"] if not item["ok"]]
     for item in failed:
         if not item["blocks_deploy"]:
@@ -199,9 +210,17 @@ def deploy(address, say, target):
     return on_board(address, "deploy", commit, json.dumps({item["name"]: item["value"] for item in report["versions"]}))
 
 
-def act(address, action, say):
+def act(address, action, say, seen=None):
+    """seen은 사람이 화면에서 보고 누른 커밋. 그사이 main이 바뀌었으면 보지 않은 것을 배포하지 않는다."""
     if action == "deploy":
-        return deploy(address, say, latest())
+        say("GitHub에서 main을 확인하는 중")
+        if not fetch():
+            say("참고: GitHub에 연결하지 못해 마지막으로 받은 main을 배포합니다.")
+        target = latest()
+        if target and seen and target["commit"] != seen:
+            raise BoardError("누르는 사이에 main이 바뀌어 배포하지 않았습니다.\n"
+                             f"새 버전은 {target['commit'][:7]} {target['subject']}입니다. 내용을 확인하고 다시 누르세요.")
+        return deploy(address, say, target)
     say({"rollback": "이전 버전으로 되돌리는 중", "start": "다시 시작하는 중", "stop": "멈추는 중"}[action])
     return on_board(address, action)
 

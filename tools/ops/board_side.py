@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path.home() / "robot"
 RELEASES, LOGS, CURRENT = ROOT / "releases", ROOT / "logs", ROOT / "current"
 HISTORY = ROOT / "deploys.jsonl"
-ENGINE = ROOT / "shared/models/yolo26n_fp16.engine"
+MODELS = ROOT / "shared/models"
 UNIT = "robot-infer.service"
 UNIT_FOLDER = Path.home() / ".config/systemd/user"
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
@@ -104,14 +104,19 @@ def power_modes():
     return {name: int(number) for number, name in re.findall(r"^\s*<\s*POWER_MODEL\s+ID=(\d+)\s+NAME=(\w+)", text, re.M)}
 
 
-def engine_version():
+def engine_version(file):
     """엔진을 만든 TensorRT 버전. 파일 앞부분에 적혀 있다. 공개된 형식이 아니라서 모양이 다르면 None."""
-    with open(ENGINE, "rb") as file:
-        head = file.read(28)
+    try:
+        with open(file, "rb") as opened:
+            head = opened.read(28)
+    except OSError:
+        return None
     return ".".join(map(str, head[24:28])) if len(head) == 28 and head[:4] == b"ftrt" and 5 <= head[24] <= 30 else None
 
 
 def power_mode():
+    if not power_modes():  # Jetson이 아니다
+        return None
     output = subprocess.run(["nvpmodel", "-q"], capture_output=True, text=True, timeout=10).stdout
     found = re.search(r"NV Power Mode: (.+)", output)
     return found.group(1).strip() if found else None
@@ -182,8 +187,8 @@ def start_and_check(commit):
     while time.monotonic() < deadline:
         running = is_running()  # 기록보다 먼저 본다. 거꾸로 보면 그 사이에 남긴 마지막 기록을 놓친다
         for folder in set(LOGS.iterdir()) - known:
-            file = folder / "infer.jsonl"
-            ok, reason = judge(parse_lines(file.read_text(encoding="utf-8")), commit) if file.exists() else (None, None)
+            file = next(folder.glob("*.jsonl"), None)  # 이름은 프로그램마다 다르다
+            ok, reason = judge(parse_lines(file.read_text(encoding="utf-8")), commit) if file else (None, None)
             if ok is not None:
                 return reason
         if not running:
@@ -255,12 +260,13 @@ def mode_changed(mode):
     return record("mode", None, None, ok=True, mode=mode)  # 프로그램과 상관없는 기록이라 버전을 적지 않는다
 
 
-def preflight():
-    """배포할 수 있는지 판단할 재료. 판단은 노트북의 environment.py가 한다."""
+def preflight(engine=None):
+    """engine은 배포할 프로그램이 쓰는 엔진 파일의 이름. 배포할 수 있는지 판단할 재료. 판단은 노트북의 environment.py가 한다."""
     linger = subprocess.run(["loginctl", "show-user", str(os.getuid()), "-p", "Linger", "--value"], capture_output=True, text=True)
     good = next((entry for entry in reversed(read_history()) if entry["action"] == "deploy" and entry["ok"] and entry.get("versions")), None)
-    found = ENGINE.is_file()
-    return {"engine": {"found": found, "path": f"~/{ENGINE.relative_to(Path.home())}", "tensorrt": engine_version() if found else None},
+    file = engine and MODELS / engine
+    found = bool(engine) and file.is_file()
+    return {"engine": engine and {"found": found, "path": f"~/robot/shared/models/{engine}", "tensorrt": engine_version(file) if found else None},
             "linger": linger.stdout.strip() == "yes", "measuring": is_measuring(),
             "good": good and {"ts": good["ts"], "commit": good["commit"], "versions": good["versions"]},
             "releases": sorted(folder.name for folder in RELEASES.glob("[!.]*"))}
@@ -342,7 +348,7 @@ def read_facts(file, boot_now):
 def read_runs():
     """최근 실행을 새것부터 돌려준다. 지금 도는 실행은 저장해 둔 것을 쓰지 않도록 따로 다룬다."""
     boot_now, running = BOOT_ID.read_text().split("-")[0], is_running()
-    files = sorted(LOGS.glob("*/infer.jsonl"), key=lambda file: file.stat().st_mtime, reverse=True)
+    files = sorted(LOGS.glob("*/*.jsonl"), key=lambda file: file.stat().st_mtime, reverse=True)
     runs = []
     for index, file in enumerate(files[:SHOW_RUNS]):
         facts = collect_facts(file, boot_now) if running and index == 0 else read_facts(file, boot_now)
@@ -357,7 +363,7 @@ def status():
     state, running = service_state(), is_running()
     since = int(state.get("ActiveEnterTimestampMonotonic") or 0) / 1e6
     runs = read_runs()
-    return {"current": current_version(), "running": running, "power_mode": power_mode(), "power_modes": list(power_modes()), "result": state.get("Result"),
+    return {"current": current_version(), "running": running, "power_mode": power_mode(), "power_modes": list(power_modes()), "jetson": Path("/etc/nv_tegra_release").exists(), "result": state.get("Result"),
             "running_seconds": round(time.monotonic() - since, 1) if running else None,
             "rollback_to": rollback_target(), "runs": runs,
             "history": [{key: value for key, value in entry.items() if key != "versions"} for entry in read_history()[-20:]]}
@@ -370,7 +376,7 @@ def main():
     RELEASES.mkdir(parents=True, exist_ok=True)
     try:
         if command in ("status", "preflight"):
-            result = {"status": status, "preflight": preflight}[command]()
+            result = {"status": status, "preflight": preflight}[command](*arguments)
         else:
             with open(ROOT / ".lock", "w") as lock:
                 try:

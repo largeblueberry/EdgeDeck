@@ -156,7 +156,8 @@ function act(action) {
     rollback: () => `${commitText(app.state.rollback_to)}\n\n이 버전으로 되돌릴까요?`,
     stop: () => "보드에서 도는 프로그램을 멈출까요?",
   }[action];
-  if (!question || confirm(question())) start(() => api.startAction(action)).then(() => { if (action === "deploy") refreshBoard(); });  // 비교할 기준이 바뀐다
+  const seen = app.state.latest?.commit;  // 지금 화면에 보이는 것만 배포한다
+  if (!question || confirm(question())) start(() => api.startAction(action, seen)).then(() => { if (action === "deploy") refreshBoard(); });  // 비교할 기준이 바뀐다
 }
 
 async function changeMode(mode, password) {
@@ -172,7 +173,7 @@ runScreen.listen({ onAgain: openRun, onAsk: () => askScreen.open(app.openedRun) 
 askScreen.listen();
 measureScreen.listen(() => api.openLab().catch(refresh));
 helpScreen.listen(() => app);
-updateBanner.listen();
+updateBanner.listen(() => { if (!app.busy) refresh(); });  // 배포할 버전도 새로 받은 main으로
 addEventListener("hashchange", () => {
   if (!app.busy) $("job").hidden = true;  // 끝난 일의 결과를 다른 화면까지 끌고 가지 않는다
   showScreen();

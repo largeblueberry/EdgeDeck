@@ -19,11 +19,15 @@ ACTION_NAMES = {"deploy": "배포", "rollback": "되돌리기", "start": "다시
 
 STARTING_SECONDS = 10  # 켠 지 이만큼 안 됐으면 기록이 없어도 고장이 아니다. board_side의 CHECK_SECONDS와 같다
 MIN_SAMPLES = 300  # 이보다 적으면 p99가 한두 번의 느린 추론에 휘둘린다
-HOT_C = 90  # 칩이 99도에서 스스로 느려진다 (docs/07의 S5). 그 전에 알린다
 LOW_MEMORY_MB = 500  # 우리가 정한 값. 이보다 적게 남으면 강제 종료될 수 있다
 SLOWER = 1.10  # 이전 버전보다 10% 넘게 느리면 알린다. 같은 버전도 잴 때마다 몇 %는 다르다
 SAME_CLOCK = 0.10  # GPU 클럭이 이만큼 넘게 다르면 속도를 비교하지 않는다. 한가할수록 클럭이 내려가 느려진다
 ACTION_SECONDS = 40  # 배포는 확인까지 마친 뒤 기록된다. 멈춘 때와 이만큼까지 벌어질 수 있다
+
+
+def heat_limit(jetson):
+    """(이 온도부터 알린다, 칩이 스스로 느려지는 온도). 근거는 docs/07의 S5와 S11."""
+    return (90, "99 °C가 되면 칩이 스스로 느려집니다.") if jetson else (75, "라즈베리파이는 80 °C부터 칩이 스스로 느려집니다.")
 
 
 def explain_reason(reason):
@@ -91,7 +95,7 @@ def explain_run(run, history):
 
 # --- 지금 잘 돌고 있나 ---
 
-def explain_health(run, older=()):
+def explain_health(run, older=(), jetson=True):
     """(이름, 정상 여부, 값, 뜻, 막대로 그릴 비율) 목록. 정상 여부가 None이면 아직 모르는 것이다. older는 이전 실행들, 새것부터."""
     checks = []
 
@@ -112,8 +116,9 @@ def explain_health(run, older=()):
             f"약 {left:.0f} ms를 다른 작업에 쓸 수 있습니다. 느릴 때(p99) 기준입니다." if left > 0
             else "시간이 모자랍니다. 속도를 낮추거나 모델을 줄여야 합니다.", meter=min(1, run["p99_ms"] / budget))
     if run["temp_c"] is not None:
-        cool = run["temp_c"] < HOT_C
-        add("온도", cool, f"{run['temp_c']:.0f} °C", "99 °C가 되면 칩이 스스로 느려집니다." + ("" if cool else " 식히거나 부하를 줄이세요."))
+        hot, limit = heat_limit(jetson)
+        cool = run["temp_c"] < hot
+        add("온도", cool, f"{run['temp_c']:.0f} °C", limit + ("" if cool else " 식히거나 부하를 줄이세요."))
     if run["mem_free_mb"] is not None:
         enough = run["mem_free_mb"] >= LOW_MEMORY_MB
         add("메모리", enough, f"{run['mem_free_mb'] / 1024:.1f} GB 남음",
@@ -121,7 +126,7 @@ def explain_health(run, older=()):
     previous = next((other["release"] for other in older if other["release"] not in (None, run["release"])), None)
     if previous and run["samples"] >= MIN_SAMPLES:
         name = f"이전 버전({previous[:7]})과 비교"
-        best = fastest_comparable(run, [other for other in older if other["release"] == previous])
+        best = fastest_comparable(run, [other for other in older if other["release"] == previous], jetson)
         if not best:
             add(name, None, "비교할 수 없음", "속도, 전원 모드, GPU 클럭이 같은 실행 기록이 없습니다.")
         else:
@@ -134,13 +139,16 @@ def explain_health(run, older=()):
     return checks
 
 
-def fastest_comparable(run, others):
+def fastest_comparable(run, others, jetson):
     """조건이 같은 실행 중 가장 빠른 것. 다른 프로그램의 방해는 시간을 늘리기만 하므로 가장 빠른 것이 제 속도에 가깝다."""
     comparable = [other for other in others if other["samples"] >= MIN_SAMPLES
                   and (other["fps"], other["power_mode"]) == (run["fps"], run["power_mode"])
-                  and other["gpu_mhz"] and run["gpu_mhz"]
-                  and abs(other["gpu_mhz"] / run["gpu_mhz"] - 1) <= SAME_CLOCK]
+                  and (not jetson or same_clock(run["gpu_mhz"], other["gpu_mhz"]))]
     return min(comparable, key=lambda other: other["mean_ms"], default=None)
+
+
+def same_clock(one, other):
+    return bool(one and other) and abs(other / one - 1) <= SAME_CLOCK
 
 
 def explain_state(status):
@@ -163,7 +171,7 @@ def explain_state(status):
             if status["running_seconds"] < STARTING_SECONDS:
                 return result("idle", "시작하는 중입니다")
             return result("bad", "켜져 있지만 응답이 없습니다", "3초 넘게 새 기록이 없습니다.", RESTART)
-        health = explain_health(run, runs[1:])
+        health = explain_health(run, runs[1:], status["jetson"])
         if any(check["ok"] is False for check in health):
             return result("bad", "돌고 있지만 확인할 것이 있습니다", health=health)
         return result("ok", "정상으로 돌고 있습니다", health=health)

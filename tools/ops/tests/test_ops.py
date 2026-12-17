@@ -25,7 +25,7 @@ def run(**changes):
 
 
 def status(**changes):
-    return {"current": A, "running": True, "running_seconds": 60, "runs": [run()], "history": [entry("deploy", A, ts=0)], **changes}
+    return {"current": A, "running": True, "running_seconds": 60, "jetson": True, "runs": [run()], "history": [entry("deploy", A, ts=0)], **changes}
 
 
 class GoodVersionsTest(unittest.TestCase):
@@ -204,6 +204,41 @@ class ChangeModeTest(unittest.TestCase):
         self.assertEqual(self.change("25W"), (True, True))
         self.assertEqual(self.change("25W", ops.BoardError("비밀번호가 맞지 않습니다.")), (True, False))
         self.assertEqual(self.change("2; reboot"), (False, False))
+
+
+class OtherBoardTest(unittest.TestCase):
+    """GPU 클럭과 전원 모드가 없는 라즈베리파이."""
+    pi = {"gpu_mhz": None, "power_mode": None}
+
+    def test_previous_version_is_compared_without_gpu_clock(self):
+        older = [run(release=B, mean_ms=10.0, **self.pi)]
+        for jetson, expected in ((False, False), (True, None)):  # Jetson에서 클럭을 모르면 비교하지 않는다
+            self.assertIs(explain_health(run(mean_ms=20.0, **self.pi), older, jetson)[-1]["ok"], expected)
+
+    def test_heat_limit(self):
+        for temp, jetson, expected in ((82, True, True), (82, False, False), (60, False, True)):
+            check = next(item for item in explain_health(run(temp_c=temp), (), jetson) if item["name"] == "온도")
+            self.assertEqual(check["ok"], expected, (temp, jetson))
+
+
+class ActTest(unittest.TestCase):
+    def test_only_what_the_person_saw_is_deployed(self):
+        target = {"commit": B, "subject": "방금 합친 것"}
+        with patch.object(ops, "fetch", return_value=True) as fetch, patch.object(ops, "latest", return_value=target), patch.object(ops, "deploy") as deploy:
+            with self.assertRaisesRegex(ops.BoardError, "방금 합친 것"):
+                ops.act("board", "deploy", lambda text: None, A)
+            deploy.assert_not_called()
+            ops.act("board", "deploy", lambda text: None, B)
+            deploy.assert_called_once()
+            self.assertEqual(fetch.call_count, 2)
+
+    def test_refused_is_not_unreachable(self):
+        for error, unreachable in (("a@b: Permission denied (publickey).", False), ("Host key verification failed.", False),
+                                   ("connect to host b port 22: Permission denied", True), ("Connection timed out", True)):
+            result = type("Result", (), {"returncode": 255, "stderr": error.encode()})
+            with patch.object(ops.subprocess, "run", return_value=result), self.assertRaises(ops.BoardError) as raised:
+                ops.ssh("a@b", "true", None, 1)
+            self.assertIs(isinstance(raised.exception, ops.Unreachable), unreachable, error)
 
 
 if __name__ == "__main__":

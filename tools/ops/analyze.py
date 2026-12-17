@@ -7,6 +7,8 @@
 from datetime import datetime
 from statistics import median
 
+from explain import heat_limit
+
 WINDOW = 5  # 초. 30 FPS면 150장이라 p99가 가장 느린 한 장에 휘둘리지 않는다
 WARMUP = 5  # 초. 켠 직후에는 늘 몇 장을 놓친다. 이상으로 세지 않고 따로 적는다
 SHAKY = 1.25  # 한 구간의 느릴 때(p99)가 보통(중앙값)보다 이만큼 크면 흔들린 것이다. 조용할 때는 1.02쯤이다
@@ -16,7 +18,6 @@ LEVEL_WINDOWS = 3  # 이만큼 이어지면 속도 단계가 바뀐 것이다
 MIN_FRAMES = 300
 MAX_POINTS = 120
 POINT_SECONDS = (5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600)
-HOT_C = 90
 MEMORY_DROP_MB = 300
 NEVER_RECORDED = ["다른 프로그램의 GPU 사용", "CPU 사용률", "소비 전력"]  # 로그에 칸이 없는 것
 
@@ -138,8 +139,9 @@ def board_change(alive, start, end):
     if memory and memory_before and memory_before - memory > MEMORY_DROP_MB:
         facts.append(f"남은 메모리가 {(memory_before - memory) / 1024:.1f} GB 줄었습니다.")
     hottest = max((event["temp_c"] for event in alive if "temp_c" in event and start <= event["t"] <= end), default=0)
-    if hottest >= HOT_C:
-        facts.append(f"온도가 {hottest:.0f} °C까지 올랐습니다. 칩은 99 °C에서 스스로 느려집니다.")
+    hot, limit = heat_limit(any("gpu_mhz" in event for event in alive))  # GPU 클럭은 Jetson에서만 기록된다
+    if hottest >= hot:
+        facts.append(f"온도가 {hottest:.0f} °C까지 올랐습니다. {limit}")
     return facts, known
 
 
@@ -228,7 +230,7 @@ def analyze(events):
         ("GPU 클럭", f"{min(clocks)} ~ {max(clocks)} MHz" if clocks else "기록하지 않음"),
         ("남은 메모리 최저", f"{min(memory) / 1024:.1f} GB" if memory else "기록하지 않음"),
         ("전원 모드", start.get("power_mode") or "모름"),
-        ("모델", start["engine"]),
+        ("모델", start.get("engine") or "없음"),
     ]
     return {
         "run": start["run"], "release": start.get("release"), "started_ts": zero_ts, "ended_ts": last["ts"], "seconds": seconds,

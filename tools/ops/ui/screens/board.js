@@ -32,6 +32,7 @@ function askPassword(mode) {
 /** 버튼을 늘 보여 주고 지금 모드를 눌린 모양으로 표시한다. */
 export function drawMode(state, busy) {
   running = state.running;
+  $("mode-panel").hidden = !state.power_modes.length;  // Jetson에만 있다
   const names = USUAL.every(name => state.power_modes.includes(name)) ? USUAL : state.power_modes;
   if (names.join() !== modeButtons().map(button => button.dataset.mode).join()) {
     $("modes").replaceChildren(...names.map(name => {

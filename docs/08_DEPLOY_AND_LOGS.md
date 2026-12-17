@@ -37,6 +37,8 @@ logs   ◀─ 5. 기록 가져와 합치기 ───── logs/<실행 번호>
 
 3번과 4번은 보드 안에서 한 번에 한다. 도중에 네트워크가 끊겨도 어중간한 상태로 남지 않는다.
 
+프로그램이 필요한 것은 [`robot/program.json`](../robot/program.json)에 적고, 배포할 때 보드가 가진 것과 맞춰 본다. Android 매니페스트의 `<uses-feature>`와 같다. Jetson이 아닌 보드에서는 Jetson에만 있는 점검과 화면을 뺀다.
+
 모델과 엔진은 크고 Git에 없으므로 `shared/models`에 두고 버전끼리 함께 쓴다.
 
 ## 1. 배포
