@@ -26,7 +26,7 @@
 2. 아이콘을 누르면 앱 창이 열린다. 처음에는 보드 주소를 묻는다. 왼쪽 메뉴는 상태(배포와 되돌리기), 보드 환경(설치된 버전), 실행 기록(왜 멈췄나, 도는 동안 무슨 일이 있었나, 보고서 저장, AI에게 물어보기), 성능 측정이다
 3. 창을 닫으면 노트북 쪽 프로그램도 꺼진다. 하던 배포는 마치고 꺼지고, 보드에 배포한 프로그램은 계속 돈다
 
-바꾼 코드는 먼저 커밋해야 배포할 수 있다. 화면 없이 쓰려면 `python tools/ops/ops.py deploy`, `rollback`, `status`, `start`, `stop`.
+배포 버튼은 GitHub의 `main`을 보드로 보낸다. 화면 없이 쓰려면 `python tools/ops/ops.py deploy`, `rollback`, `status`, `start`, `stop`.
 
 ## 2026-12-14 결정
 
@@ -53,6 +53,8 @@
 | [experiment/](experiment/README.md) | 실험마다 왜 했고 무엇을 뜻하는지 |
 | [docs/07_SOURCES.md](docs/07_SOURCES.md) | 외부 값의 출처, 페이지 안의 위치, 원문 |
 | [docs/08_DEPLOY_AND_LOGS.md](docs/08_DEPLOY_AND_LOGS.md) | 배포와 로그 설계 |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | 의견 보내기, 브랜치 규칙, 코드 고치는 법 |
+| [docs/FAQ.md](docs/FAQ.md) | 자주 묻는 것. 앱 화면에도 나온다 |
 | [docs/WEEKLY_LOG.md](docs/WEEKLY_LOG.md) | 금요일 30분 점검 기록 |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | 결정 목록. 무엇을 정했고 이유가 어디에 있는지 |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 막힌 것, 선택지, 고른 이유 |

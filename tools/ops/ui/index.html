@@ -20,9 +20,14 @@
     <li><a href="#board">보드 환경<span id="board-count" class="count"></span></a></li>
     <li><a href="#runs">실행 기록</a></li>
     <li><a href="#measure">성능 측정</a></li>
+    <li><a href="#help">도움말과 의견</a></li>
   </ul>
 </nav>
 <main>
+  <div id="update" class="panel choice" hidden>
+    <div><p><strong id="update-title" role="status"></strong></p><p id="update-about" class="small dim"></p></div>
+    <button id="update-start" class="main">업데이트</button>
+  </div>
   <div id="job" role="status" hidden></div>
 
   <section id="trouble">
@@ -41,7 +46,7 @@
       <div class="panel">
         <h2>보드 프로그램</h2>
         <div class="choice"><div><p><strong>지금 버전</strong></p><p id="power-about" class="small dim"></p></div><button id="power"></button></div>
-        <div class="choice"><div><p><strong>최신 커밋 배포</strong></p><p id="deploy-about" class="small dim"></p></div><button id="deploy">배포</button></div>
+        <div class="choice"><div><p><strong>main 배포</strong></p><p id="deploy-about" class="small dim"></p></div><button id="deploy">배포</button></div>
         <div class="choice"><div><p><strong>이전 버전으로 되돌리기</strong></p><p id="rollback-about" class="small dim"></p></div><button id="rollback">되돌리기</button></div>
       </div>
     </div>
@@ -83,6 +88,23 @@
   <section id="measure" hidden>
     <div class="head"><div><h1>성능 측정</h1><p>모델을 일정 시간 돌려 추론 속도, 전력, 온도를 잽니다.</p></div></div>
     <div class="panel choice"><div><p><strong>Jetson Lab</strong></p><p id="lab-about" class="small dim"></p></div><button id="lab">열기</button></div>
+  </section>
+
+  <section id="help" hidden>
+    <div class="head"><h1>도움말과 의견</h1></div>
+    <div class="columns">
+      <div class="panel"><h2>자주 묻는 것</h2><div id="faq"></div></div>
+      <div class="panel" id="opinion">
+        <h2>의견 보내기</h2>
+        <p class="small dim">불편한 점, 있으면 좋을 것, 뜻을 모르겠는 말 모두 좋습니다.</p>
+        <label for="opinion-text">하고 싶은 말</label>
+        <textarea id="opinion-text" rows="6"></textarea>
+        <details><summary>함께 보낼 정보</summary><p id="opinion-facts" class="small"></p></details>
+        <p id="opinion-result" role="status"></p>
+        <div class="buttons"><button id="opinion-github">GitHub에 올리기</button><button id="opinion-copy" class="main">의견 복사</button></div>
+        <p class="small dim">복사한 글은 이 앱을 알려 준 사람에게 메신저로 보내면 됩니다. GitHub에 올리려면 계정이 필요하고, 누구나 볼 수 있습니다.</p>
+      </div>
+    </div>
   </section>
 </main>
 <dialog id="ask-dialog" aria-labelledby="ask-title">

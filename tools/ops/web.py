@@ -5,6 +5,7 @@
 """
 import ctypes
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -14,6 +15,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import repo
 from ops import NO_WINDOW, REPO, BoardError, act, ask_in_terminal, change_mode, prepare_question, read_board, read_log, read_run, read_state, summarize
 
 UI = Path(__file__).with_name("ui")
@@ -23,6 +25,8 @@ NAME = "jetson-ops"
 TITLE = "Jetson Ops"  # ui/index.html의 제목과 같아야 열린 창을 찾는다
 FIRST_OPEN_SECONDS = 60  # 처음 화면이 열릴 때까지 기다리는 시간
 MAX_BODY = 1024 * 1024
+FAQ = REPO / "docs/FAQ.md"
+RESTARTED = "JETSON_OPS_RESTARTED"  # 업데이트하고 다시 켜졌다는 표시. 이미 열린 창이 다시 이어진다
 CLOSE_SECONDS = 5  # 새로 고침도 잠깐 끊긴다. 이만큼 기다려 보고 끈다
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 ACTIONS = ("deploy", "rollback", "start", "stop")
@@ -94,7 +98,13 @@ class Job:
             self._state.update(running=False, ok=ok, message=message)
 
 
-def make_handler(address, port, job, pages):
+def read_faq():
+    """"## 질문" 아래를 답으로 읽는다."""
+    parts = FAQ.read_text(encoding="utf-8").split("\n## ")[1:]
+    return [dict(zip(("question", "answer"), (text.strip() for text in part.split("\n", 1)))) for part in parts]
+
+
+def make_handler(address, port, job, pages, restart):
     # 시작할 때 있는 파일만 내준다. 주소를 경로로 쓰지 않아서 ui 폴더 밖은 열 수 없다
     files = {"/" + file.relative_to(UI).as_posix(): file for file in UI.rglob("*") if file.suffix in CONTENT_TYPES}
     files["/"] = files["/index.html"]
@@ -113,6 +123,10 @@ def make_handler(address, port, job, pages):
                 self.reply(200, {"name": NAME})
             elif self.path == "/api/open":
                 self.stay_connected()
+            elif self.path == "/api/help":
+                self.reply(200, {"faq": read_faq(), "version": repo.app_version(), "home": repo.HOME})
+            elif self.path == "/api/update":
+                self.reply(200, repo.find_update())
             elif self.path == "/api/job":
                 self.reply(200, job.read())
             elif self.path in ("/api/state", "/api/board"):
@@ -146,6 +160,8 @@ def make_handler(address, port, job, pages):
             if self.path == "/api/open-lab":
                 subprocess.Popen([sys.executable, str(LAB)], cwd=LAB.parent, creationflags=NO_WINDOW)
                 return self.reply(202, {"error": ""})
+            if self.path == "/api/update":
+                return self.update()
             action = self.path.removeprefix("/api/do/")
             try:
                 if self.path == "/api/ask":
@@ -163,6 +179,16 @@ def make_handler(address, port, job, pages):
                 return self.reply(404, {"error": "없는 동작"})
             started = job.start(work)
             self.reply(202 if started else 409, {"error": "" if started else "다른 작업이 진행 중입니다."})
+
+        def update(self):
+            if job.read()["running"]:
+                return self.reply(409, {"error": "보드 작업이 끝난 뒤에 업데이트할 수 있습니다."})
+            try:
+                repo.update()
+            except BoardError as error:
+                return self.reply(400, {"error": str(error)})
+            self.reply(202, {"error": ""})
+            restart()
 
         def read_body(self, *names):
             """받은 JSON에서 글자 값만 차례로 꺼낸다."""
@@ -244,22 +270,25 @@ def serve(address, port, show=open_window):
         if not bring_to_front():
             show(url)
         return
-    job, pages = Job(), OpenPages()
+    job, pages, updated = Job(), OpenPages(), threading.Event()
     try:
-        server = Server(("127.0.0.1", port), make_handler(address, port, job, pages))
+        server = Server(("127.0.0.1", port), make_handler(address, port, job, pages, updated.set))
     except OSError as error:
         raise BoardError(f"화면을 열 수 없습니다. 다른 프로그램이 포트 {port}을(를) 쓰고 있을 수 있습니다.\n{error}") from None
 
     def close_when_unused():
-        while not pages.all_closed() or job.read()["running"]:
+        while not updated.is_set() and not pages.all_closed() or job.read()["running"]:
             time.sleep(1)
         server.shutdown()
 
     threading.Thread(target=close_when_unused, daemon=True).start()
-    show(url)
+    if not os.environ.pop(RESTARTED, None):
+        show(url)
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         server.server_close()
+    if updated.is_set():  # 새로 받은 코드는 새 프로그램으로 켜야 쓰인다. 포트를 놓은 뒤라야 겹치지 않는다
+        subprocess.Popen([sys.executable, *sys.argv], env={**os.environ, RESTARTED: "1"}, creationflags=NO_WINDOW)
