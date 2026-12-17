@@ -8,6 +8,8 @@
 보드에 기본으로 있는 Python만 쓴다. 따로 설치할 것이 없다.
 """
 import argparse
+import functools
+import importlib.util
 import json
 import os
 import platform
@@ -22,16 +24,22 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import metadata
 from pathlib import Path
 
-# 팀이 맞추기로 한 기준값. 기준이 바뀌면 여기만 고친다.
+# 우리 팀이 맞추기로 한 기준값. 다르다고 알리기만 하고 배포를 막지 않는다. 다른 팀은 여기만 고친다.
 EXPECTED_L4T = "36.4.4"
 EXPECTED_POWER_MODE = "MAXN_SUPER"
-EXPECTED_TENSORRT = "10.3"
+EXPECTED_TENSORRT = "10.3.0"
 MIN_FREE_GB = 10
 
-# NVIDIA 배포 기록에서 옮긴 짝. 보드에는 JetPack 번호가 따로 적혀 있지 않다
-JETPACK_BY_L4T = {"36.4.0": "6.1", "36.4.3": "6.2", "36.4.4": "6.2.1"}
+# NVIDIA의 JetPack Archive에서 옮긴 짝 (2026-12-17). 보드에는 JetPack 번호가 따로 적혀 있지 않다
+JETPACK_BY_L4T = {
+    "35.2.1": "5.1", "35.3.1": "5.1.1", "35.4.1": "5.1.2", "35.5.0": "5.1.3", "35.6.0": "5.1.4", "35.6.1": "5.1.5",
+    "35.6.2": "5.1.5", "35.6.4": "5.1.6", "35.6.5": "5.1.7", "35.7.0": "5.1.8",
+    "36.2.0": "6.0 DP", "36.3.0": "6.0", "36.4.0": "6.1", "36.4.3": "6.2", "36.4.4": "6.2.1", "36.5.0": "6.2.2", "36.5.2": "6.2.3",
+    "39.2.0": "7.2",
+}
 
 JTOP_SOCKET = "/run/jtop.sock"
+TENSORRT = r"libnvinfer(\d+|-bin)"  # 시스템 패키지 이름. 뒤의 숫자는 버전마다 다르다
 
 
 def run(*command, timeout=20):
@@ -63,7 +71,16 @@ def check_power_mode():
 def check_tensorrt():
     # 별도 프로세스로 확인한다. import가 죽어도 이 프로그램은 계속 돈다.
     version = run(sys.executable, "-c", "import tensorrt; print(tensorrt.__version__)", timeout=60).splitlines()[-1]
-    return version == EXPECTED_TENSORRT or version.startswith(EXPECTED_TENSORRT + "."), version
+    installed = packages(TENSORRT)
+    # pip 등으로 한쪽만 바뀌면 버전이 어긋난다
+    if installed and not any((one + ".").startswith(version + ".") for one in installed.split(", ")):
+        return False, f"Python은 {version}, 시스템은 {installed}"
+    return True, version
+
+
+def check_tensorrt_version():
+    version = packages(TENSORRT) or python_package("tensorrt") or "없음"
+    return (version + ".").startswith(EXPECTED_TENSORRT + "."), version
 
 
 def check_vision_libs():
@@ -107,9 +124,10 @@ def check_disk():
 
 # (이름, 함수, 실패했을 때 할 일)
 CHECKS = [
-    ("L4T 버전", check_l4t, f"기준은 {EXPECTED_L4T}. SD 카드 이미지 버전을 확인"),
-    ("전원 모드", check_power_mode, "sudo nvpmodel -m 2"),
-    ("TensorRT (Python)", check_tensorrt, f"기준은 {EXPECTED_TENSORRT}. 없으면 sudo apt install -y python3-libnvinfer"),
+    ("L4T 버전", check_l4t, f"팀 기준은 {EXPECTED_L4T}. SD 카드 이미지 버전을 확인"),
+    ("전원 모드", check_power_mode, f"팀 기준은 {EXPECTED_POWER_MODE}. 번호는 /etc/nvpmodel.conf에서 찾아 sudo nvpmodel -m 번호"),
+    ("TensorRT (Python)", check_tensorrt, "sudo apt install -y python3-libnvinfer. 버전이 어긋났으면 pip로 설치한 tensorrt를 지운다"),
+    ("TensorRT 버전", check_tensorrt_version, f"팀 기준은 {EXPECTED_TENSORRT}"),
     ("OpenCV / numpy", check_vision_libs, "sudo apt install -y python3-opencv python3-numpy"),
     ("trtexec", check_trtexec, "JetPack의 TensorRT 패키지를 확인"),
     ("CUDA 라이브러리", check_cuda, "JetPack의 CUDA 패키지를 확인"),
@@ -153,10 +171,20 @@ def first_line(*command):
         return None
 
 
-def package(name):
-    """설치된 시스템 패키지의 버전에서 뒤에 붙는 배포 표시를 뗀다. 예: 9.3.0.75-1 → 9.3.0.75"""
-    version = first_line("dpkg-query", "-W", "-f=${Version}", name)
-    return re.split(r"[-+~]", version.split(":")[-1])[0] if version else None
+@functools.lru_cache(maxsize=None)
+def installed_packages():
+    """설치된 시스템 패키지 {이름: 버전}. 지웠지만 설정만 남은 것은 뺀다."""
+    lines = run("dpkg-query", "-W", "-f=${db:Status-Status}\t${Package}\t${Version}\n").splitlines()
+    return dict(line.split("\t")[1:] for line in lines if line.startswith("installed\t"))
+
+
+def packages(pattern):
+    """이름이 맞는 패키지의 버전. JetPack마다 이름 뒤의 숫자가 달라 모양으로 찾는다. 여러 버전이면 모두 적는다.
+
+    뒤에 붙는 배포 표시는 뗀다. 예: 9.3.0.75-1 → 9.3.0.75
+    """
+    found = {re.split(r"[-+~]", version.split(":")[-1])[0] for name, version in installed_packages().items() if re.fullmatch(pattern, name)}
+    return ", ".join(sorted(found)) or None
 
 
 def python_package(name):
@@ -168,8 +196,19 @@ def python_package(name):
 
 def opencv():
     # CUDA 없이 빌드한 OpenCV는 설치돼 있어도 GPU를 쓰지 못한다. 버전만 보면 알 수 없다
+    if importlib.util.find_spec("cv2") is None:
+        return None
     return first_line(sys.executable, "-c", "import cv2; "
-                      "print(cv2.__version__, '(GPU 사용 가능)' if cv2.cuda.getCudaEnabledDeviceCount() else '(CPU만 사용)')")
+                      "print(cv2.__version__, '(GPU 사용 가능)' if cv2.cuda.getCudaEnabledDeviceCount() else '(CPU만 사용)')"
+                      ) or "설치됐지만 불러오지 못함"  # numpy 버전이 맞지 않을 때 흔하다
+
+
+def cuda():
+    """/usr/local/cuda가 가리키는 것. 여러 개를 깔아도 실제로 쓰이는 것은 이것이다."""
+    try:
+        return json.loads(Path("/usr/local/cuda/version.json").read_text())["cuda"]["version"]
+    except (OSError, ValueError, KeyError):
+        return packages(r"cuda-(toolkit|runtime)-\d+-\d+")
 
 
 def read_versions():
@@ -181,12 +220,12 @@ def read_versions():
     groups = {
         "보드": {
             "모델": model.replace("NVIDIA ", "").replace("Engineering Reference Developer Kit ", ""),
-            "JetPack": JETPACK_BY_L4T.get(l4t), "L4T": l4t,
+            "JetPack": JETPACK_BY_L4T.get(l4t, "표에 없는 버전"), "L4T": l4t,
             "Ubuntu": ubuntu and ubuntu.group(1), "커널": platform.release(),
         },
         "GPU와 추론": {
-            "CUDA": package("cuda-toolkit-12-6") or package("cuda-runtime-12-6"), "cuDNN": package("libcudnn9-cuda-12"),
-            "TensorRT": python_package("tensorrt"), "VPI": package("libnvvpi3"),
+            "CUDA": cuda(), "cuDNN": packages(r"libcudnn\d+(-cuda-\d+)?"),
+            "TensorRT": packages(TENSORRT) or python_package("tensorrt"), "VPI": packages(r"libnvvpi\d+"),
         },
         "Python": {
             "Python": platform.python_version(), "numpy": python_package("numpy"), "OpenCV": opencv(),
@@ -195,7 +234,7 @@ def read_versions():
         },
         "로봇과 컨테이너": {
             "ROS 2": ", ".join(ros) or None, "Docker": docker and docker.group(),
-            "NVIDIA Container Toolkit": package("nvidia-container-toolkit"), "jtop": python_package("jetson-stats"),
+            "NVIDIA Container Toolkit": packages("nvidia-container-toolkit"), "jtop": python_package("jetson-stats"),
         },
     }
     return [{"group": group, "name": name, "value": value} for group, items in groups.items() for name, value in items.items()]

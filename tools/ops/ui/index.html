@@ -32,6 +32,7 @@
 
   <section id="trouble">
     <h1 id="trouble-title" role="status">보드를 확인하는 중입니다</h1>
+    <p id="lost" hidden></p>
     <p id="trouble-detail"></p>
   </section>
 
@@ -50,6 +51,7 @@
         <div class="choice"><div><p><strong>이전 버전으로 되돌리기</strong></p><p id="rollback-about" class="small dim"></p></div><button id="rollback">되돌리기</button></div>
       </div>
     </div>
+    <div class="panel" id="breaks-panel" hidden><h2>이 창을 연 뒤 연결이 끊겼던 때</h2><ul id="breaks"></ul></div>
   </section>
 
   <section id="board" hidden>
@@ -58,14 +60,12 @@
       <div>
         <h2>전원 모드</h2>
         <p id="mode-other" hidden></p>
-        <p class="small dim">25W는 전력을 제한하고, MAXN_SUPER는 제한 없이 가장 빠르게 돕니다.</p>
+        <p class="small dim">W가 붙은 모드는 전력을 그만큼으로 제한합니다. MAXN은 제한 없이 가장 빠르게 돕니다.</p>
       </div>
-      <div id="modes" role="group" aria-label="전원 모드">
-        <button data-mode="25W">25W</button>
-        <button data-mode="MAXN_SUPER">MAXN_SUPER</button>
-      </div>
+      <div id="modes" role="group" aria-label="전원 모드"></div>
     </div>
     <div id="board-body" hidden>
+      <div class="panel" id="changes-panel"><h2 id="changes-title"></h2><dl id="changes" class="facts"></dl><p id="changes-about" class="small dim"></p></div>
       <div class="columns versions" id="versions"></div>
       <div class="panel"><h2 id="checks-title"></h2><ul id="checks"></ul></div>
     </div>

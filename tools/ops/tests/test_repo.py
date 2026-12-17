@@ -54,6 +54,10 @@ class RepoTest(unittest.TestCase):
         self.assertEqual(trial["subject"], "개발 중")
         self.assertEqual((repo.is_trial(trial["commit"]), repo.is_trial(latest["commit"])), (True, False))
 
+    def test_merge_is_shown_by_its_pull_request_title(self):
+        self.git(self.reader, "commit", "-q", "--allow-empty", "-m", "Merge pull request #1 from a/dev", "-m", "로그 고침")
+        self.assertEqual(repo.describe(repo.git("rev-parse", "HEAD"))["subject"], "로그 고침")
+
     def test_trial_needs_a_commit(self):
         (self.reader / "robot/a.txt").write_text("고치는 중", encoding="utf-8")
         with self.assertRaises(repo.BoardError):

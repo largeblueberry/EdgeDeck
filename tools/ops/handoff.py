@@ -10,6 +10,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from environment import changes_text
 from explain import ACTION_NAMES
 
 FOLDER = Path(__file__).with_name("ask")  # Git에서 제외
@@ -70,6 +71,9 @@ def build(run, report, runs, history, board, commits, program):
 
     versions = [f"- {item['name']}: {item['value'] or '설치되지 않음'}" for item in board["versions"]]
     sections.append("## 보드 (지금 설치된 것)\n" + "\n".join(versions))
+    if board.get("changes"):
+        sections.append(f"## 마지막으로 정상 배포한 때({moment(board['good']['ts'], '%Y-%m-%d %H:%M')}) 뒤에 바뀐 설치 버전\n" + "\n".join(
+            f"- {changes_text([item])}" for item in board["changes"]))
 
     lines = [f"- 버전: {about['commit'][:7]} {about['subject']}", f"- 시작: {moment(run['started_ts'], '%Y-%m-%d %H:%M:%S')}"]
     if report:

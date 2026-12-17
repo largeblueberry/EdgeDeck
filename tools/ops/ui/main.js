@@ -1,5 +1,6 @@
 // 상태를 한곳에 들고, 바뀌면 화면들을 다시 그린다. 파일별 역할은 README.md에 있다.
 import * as api from "./api.js";
+import * as connection from "./connection.js";
 import { $, commitText } from "./parts.js";
 import * as askScreen from "./screens/ask.js";
 import * as boardScreen from "./screens/board.js";
@@ -64,7 +65,9 @@ async function refresh() {
   try {
     app.state = await api.loadState();
     app.offline = null;
+    connection.answered(app.state);
   } catch (error) {
+    if (error.status === 503) connection.failed();  // 보드가 답하지 않을 때만. 다른 오류는 끊긴 것이 아니다
     // 예전 상태를 지금 상태처럼 보여 주지 않는다
     app.offline = error instanceof api.AppClosed
       ? { title: "이 화면의 프로그램이 꺼졌습니다", detail: "이 창을 닫고 Jetson Ops를 다시 열어 주세요." }
@@ -153,12 +156,12 @@ function act(action) {
     rollback: () => `${commitText(app.state.rollback_to)}\n\n이 버전으로 되돌릴까요?`,
     stop: () => "보드에서 도는 프로그램을 멈출까요?",
   }[action];
-  if (!question || confirm(question())) start(() => api.startAction(action));
+  if (!question || confirm(question())) start(() => api.startAction(action)).then(() => { if (action === "deploy") refreshBoard(); });  // 비교할 기준이 바뀐다
 }
 
 async function changeMode(mode, password) {
   await start(() => api.startModeChange(mode, password));
-  refreshBoard();  // 팀 기준과 비교도 새 모드로
+  refreshBoard();  // 점검 결과도 새 모드로
 }
 
 // --- 시작 ---

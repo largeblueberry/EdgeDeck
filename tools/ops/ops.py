@@ -15,24 +15,30 @@ import argparse
 import gzip
 import json
 import re
+import shlex
 import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
 
 from repo import REPO, changes, describe, fetch, is_trial, latest, pack, read_about, trial  # board보다 먼저: 여기서 경로를 더한다
-from board import NO_WINDOW, POWER_MODES, SSH_OPTIONS, BoardError, change_power_mode, load_address, save_address
+from board import NO_WINDOW, SSH_OPTIONS, BoardError, change_power_mode, load_address, save_address
 import handoff
 from analyze import analyze
 from board_side import parse_lines
+from environment import changes_text, check_engine, check_linger, find_changes
 from explain import explain_reason, explain_run, explain_state
 
 BOARD_SIDE = Path(__file__).with_name("board_side.py")
 BOARD_CHECK = REPO / "tools/board_check/board_check.py"
 SSH_TRIES = 3
 
-# board_check 항목 중 배포를 막는 것. 나머지는 알리기만 한다
-BLOCKING = ("L4T 버전", "TensorRT (Python)", "CUDA 라이브러리", "저장 공간")
+# board_check 항목 중 배포를 막는 것: 이대로는 돌지 못하는 것만. 팀 기준과 다른 것은 알리기만 한다
+BLOCKING = ("TensorRT (Python)", "CUDA 라이브러리", "저장 공간")
+
+
+class Unreachable(BoardError):
+    """보드가 답하지 않는다. 화면이 끊긴 시간을 잴 때 다른 오류와 구분한다."""
 
 
 # --- 보드 ---
@@ -43,6 +49,8 @@ def explain_connection(error):
         return "이 보드에 처음 접속합니다. 터미널에서 'ssh 계정@주소'로 한 번 접속해 yes라고 답한 뒤 다시 열어 주세요. 전에 쓰던 주소라면 보드가 바뀐 것일 수 있습니다."
     if "Permission denied" in error:
         return "보드가 이 노트북을 모릅니다. SSH 키를 등록해야 합니다. 방법은 tools/ops/README.md의 준비 3번에 있습니다."
+    if "Connection refused" in error:
+        return "보드는 켜져 있는데 SSH 접속을 받지 않습니다. 켜지는 중이면 잠시 기다리세요."
     return "보드에 연결할 수 없습니다. 보드의 전원, 같은 네트워크인지, 주소가 맞는지 확인하세요."
 
 
@@ -52,18 +60,18 @@ def ssh(address, command, stdin, timeout):
             result = subprocess.run(["ssh", *SSH_OPTIONS, address, command], input=stdin, capture_output=True,
                                     timeout=timeout, creationflags=NO_WINDOW)
         except subprocess.TimeoutExpired:
-            raise BoardError("보드가 응답하지 않습니다.") from None
+            raise Unreachable("보드가 응답하지 않습니다.") from None
         # 노트북이 연결할 포트를 열지 못한 경우다. 보드에 닿기 전이라 다시 해도 같은 일을 두 번 하지 않는다
         if not (result.returncode == 255 and b"Bad address" in result.stderr):
             break
     if result.returncode == 255:
-        raise BoardError(explain_connection(result.stderr.decode("utf-8", "replace")))
+        raise Unreachable(explain_connection(result.stderr.decode("utf-8", "replace")))
     return result
 
 
 def on_board(address, *arguments, script=BOARD_SIDE, timeout=90):
     """스크립트를 보내 실행하고 JSON 결과를 받는다. 보드에 미리 설치할 것이 없고 버전이 어긋나지 않는다."""
-    result = ssh(address, " ".join(["python3", "-", *arguments]), script.read_bytes(), timeout)
+    result = ssh(address, shlex.join(["python3", "-", *arguments]), script.read_bytes(), timeout)
     try:
         data = json.loads(result.stdout)
     except ValueError:
@@ -92,7 +100,7 @@ def read_state(address):
     warning = next((run["ended"]["title"] for run in runs
                     if not run["live"] and run["release"] == back and run["ended"]["level"] == "bad"), None)
     return {
-        **explain_state(status), "running": status["running"], "power_mode": status["power_mode"], "current": {**describe(current), "trial": is_trial(current)} if current else None,
+        **explain_state(status), "running": status["running"], "power_mode": status["power_mode"], "power_modes": status["power_modes"], "current": {**describe(current), "trial": is_trial(current)} if current else None,
         "rollback_to": {**describe(back), "warning": warning} if back else None,
         "latest": target, "changes": changes(current, target["commit"]) if current and target else None,
         "runs": runs, "history": history[::-1],
@@ -103,13 +111,16 @@ _board = None  # 마지막으로 읽은 보드 환경. AI에게 넘길 글에 �
 
 
 def read_board(address):
-    """보드에 무엇이 깔려 있고 팀 기준과 같은지. 약 1.5초 걸려서 화면이 필요할 때만 부른다."""
+    """보드에 무엇이 깔려 있고 돌릴 수 있는 상태인지. 약 2초 걸려서 화면이 필요할 때만 부른다."""
     global _board
-    report = on_board(address, "--json", script=BOARD_CHECK, timeout=60)
+    report, ready = on_board(address, "--json", script=BOARD_CHECK, timeout=60), on_board(address, "preflight")
+    tensorrt = next((item["value"] for item in report["versions"] if item["name"] == "TensorRT"), None)
     for item in report["checks"]:
         item["blocks_deploy"] = item["name"] in BLOCKING
-    _board = report
-    return report
+    report["checks"] += [check_engine(ready["engine"], tensorrt), check_linger(ready["linger"])]
+    _board = {**report, "measuring": ready["measuring"], "releases": ready["releases"],
+              "good": ready["good"], "changes": find_changes(ready["good"], report["versions"])}
+    return _board
 
 
 def read_log(address, run):
@@ -163,17 +174,20 @@ def deploy(address, say, target):
         raise BoardError("배포할 버전을 찾지 못했습니다. 저장소를 git clone으로 받았는지 확인하세요.")
     commit = target["commit"]
     say("보드를 점검하는 중")
-    report = on_board(address, "--json", script=BOARD_CHECK)
+    report = read_board(address)
     failed = [item for item in report["checks"] if not item["ok"]]
     for item in failed:
-        if item["name"] not in BLOCKING:
-            say(f"참고: 기준과 다름 - {item['name']}: {item['value']}")
-    ready = on_board(address, "preflight")
-    problems = [f"{item['name']}: {item['value']}" for item in failed if item["name"] in BLOCKING] + ready["problems"]
+        if not item["blocks_deploy"]:
+            say(f"참고: {item['name']}: {item['value']}. {item['fix']}")
+    if report["changes"]:
+        say("참고: 마지막으로 정상 배포한 뒤 바뀐 것: " + changes_text(report["changes"]))
+    problems = [f"{item['name']}: {item['value']}. {item['fix']}" for item in failed if item["blocks_deploy"]]
+    if report["measuring"]:
+        problems.append("성능 측정이 돌고 있습니다. 끝난 뒤 다시 누르세요.")
     if problems:
         raise BoardError("점검에서 막혀 아무것도 바꾸지 않았습니다.\n" + "\n".join(problems))
 
-    if commit not in ready["releases"]:
+    if commit not in report["releases"]:
         say(f"{commit[:7]} 버전을 보내는 중")
         receive = (f"set -e; cd ~/robot/releases; new=$(mktemp -d .new-XXXXXX); trap 'rm -rf \"$new\"' EXIT; "
                    f"tar -x -C \"$new\"; echo {commit} > \"$new/RELEASE\"; mv -T \"$new\" {commit}")
@@ -182,7 +196,7 @@ def deploy(address, say, target):
             raise BoardError("보내지 못했습니다. 돌던 버전은 그대로입니다.\n" + result.stderr.decode("utf-8", "replace").strip())
 
     say("버전을 바꾸고 정상인지 확인하는 중")
-    return on_board(address, "deploy", commit)
+    return on_board(address, "deploy", commit, json.dumps({item["name"]: item["value"] for item in report["versions"]}))
 
 
 def act(address, action, say):
@@ -194,7 +208,7 @@ def act(address, action, say):
 
 def change_mode(address, mode, password, say):
     """전원 모드를 바꾸고, 돌던 프로그램은 새 모드로 다시 시작한다. 비밀번호는 저장하지도 기록하지도 않는다."""
-    if mode not in POWER_MODES:
+    if not re.fullmatch(r"\w+", mode):  # 이 보드에 있는 모드인지는 바꾸기 직전에 보드에서 확인한다
         raise BoardError("바꿀 수 없는 전원 모드입니다.")
     say(f"전원 모드를 {mode}로 바꾸는 중")
     change_power_mode(address, mode, password)

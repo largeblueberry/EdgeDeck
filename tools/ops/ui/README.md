@@ -9,6 +9,7 @@
 | `main.js` | 상태를 한곳에 들고, 바뀌면 화면들을 다시 그린다. 버튼을 누르면 무엇을 할지 정한다 | Activity + ViewModel |
 | `api.js` | `web.py`와 주고받기 | Repository |
 | `parts.js` | 여러 화면이 함께 쓰는 작은 조각 | 공용 View |
+| `connection.js` | 보드와 연결이 끊긴 때와 돌아온 때 | ConnectivityManager 콜백 |
 | `chart.js` | 실행 하나의 속도 그래프 | 커스텀 View |
 | `screens/*.js` | 화면 하나씩. 받은 상태를 그리기만 한다 | Fragment |
 

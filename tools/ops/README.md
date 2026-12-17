@@ -31,7 +31,7 @@ Jetson 보드에 프로그램을 배포하고, 잘 도는지 보고, 문제가 �
    ssh 계정@주소 "cp ~/bench/models/yolo26n_fp16.engine ~/robot/shared/models/"
    ```
 
-   건너뛰면 배포가 "엔진이 없음"으로 실패하지만, 보드 환경 화면은 볼 수 있다
+   건너뛰면 배포가 "추론 엔진: 없음"으로 막히지만, 보드 환경 화면은 볼 수 있다
 6. 아이콘을 만들고 연다. 처음에 묻는 보드 주소는 `계정@주소`로 적는다
 
    ```powershell
@@ -50,7 +50,21 @@ Jetson 보드에 프로그램을 배포하고, 잘 도는지 보고, 문제가 �
 | --- | --- |
 | 보드가 이 노트북을 모릅니다 | 준비 3번을 다시 한다 |
 | 보드에 연결할 수 없습니다 | 보드 전원과 네트워크를 본다. 주소를 바꾸려면 `python tools\ops\ops.py status --board 계정@새주소` |
-| 엔진이 없음 | 준비 5번을 한다 |
+| 추론 엔진: 없음, 또는 다른 TensorRT로 만들었음 | 아래 "엔진 다시 만들기"를 한다 |
+
+## 엔진 다시 만들기
+
+"추론 엔진"이 없거나 지금 TensorRT와 다른 버전으로 만들어졌다고 나올 때 한다. 예전 엔진이 남아 있으면 새로 만들지 않으므로 먼저 지운다. 돌고 있는 프로그램은 상태 화면에서 멈춘다.
+
+```powershell
+ssh 계정@주소 "rm -f ~/bench/models/yolo26n_fp16.engine"
+powershell -ExecutionPolicy Bypass -File tools\bench\bench.ps1 -Board 계정@주소 -Model yolo26n.onnx
+ssh 계정@주소 "cp ~/bench/models/yolo26n_fp16.engine ~/robot/shared/models/"
+```
+
+## 팀 기준 바꾸기
+
+L4T, TensorRT, 전원 모드의 팀 기준은 [`board_check.py`](../board_check/board_check.py) 맨 위 세 줄이다. 다르다고 알리기만 하고 배포를 막지는 않는다.
 
 ## 자기 프로그램을 배포한다면
 

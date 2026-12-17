@@ -49,7 +49,9 @@ def succeeds(*arguments):
 def describe(commit):
     """커밋의 제목과 만든 사람. 이 노트북에 없는 커밋이면 그렇다고 알린다."""
     try:
-        subject, author, date = git("log", "-1", "--format=%s%x00%an%x00%cI", commit, "--").split("\0")
+        subject, author, date, body = git("log", "-1", "--format=%s%x00%an%x00%cI%x00%b", commit, "--").split("\0")
+        if subject.startswith("Merge pull request") and body.strip():
+            subject = body.strip().splitlines()[0]  # GitHub는 PR 제목을 본문에 넣는다
     except BoardError:
         return {"commit": commit, "subject": "(이 노트북에 없는 커밋)", "author": "", "date": ""}
     return {"commit": commit, "subject": subject, "author": author, "date": date}

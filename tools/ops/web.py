@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import repo
-from ops import NO_WINDOW, REPO, BoardError, act, ask_in_terminal, change_mode, prepare_question, read_board, read_log, read_run, read_state, summarize
+from ops import NO_WINDOW, REPO, BoardError, Unreachable, act, ask_in_terminal, change_mode, prepare_question, read_board, read_log, read_run, read_state, summarize
 
 UI = Path(__file__).with_name("ui")
 ICON = Path(__file__).with_name("jetson-ops.ico")
@@ -133,7 +133,7 @@ def make_handler(address, port, job, pages, restart):
                 try:
                     self.reply(200, (read_state if self.path == "/api/state" else read_board)(address))
                 except BoardError as error:
-                    self.reply(502, {"error": str(error)})
+                    self.reply(503 if isinstance(error, Unreachable) else 502, {"error": str(error)})
             elif self.path.startswith("/api/ask/"):
                 try:
                     self.reply(200, prepare_question(address, self.path.removeprefix("/api/ask/")))
