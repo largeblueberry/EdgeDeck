@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jetson 상태 확인</title>
+<style>
+  :root { color-scheme: light dark; --line: light-dark(#d9dde3, #333a44); --dim: light-dark(#5b6470, #9aa4b2); --ok: light-dark(#13733f, #5fd08f); --ng: light-dark(#b3261e, #ff8a80); }
+  * { box-sizing: border-box; }
+  body { max-width: 720px; margin: 0 auto; padding: 32px 16px; font: 16px/1.6 system-ui, "Malgun Gothic", sans-serif; background: light-dark(#fff, #14181e); color: light-dark(#15191f, #e8ecf1); }
+  header { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+  h1 { font-size: 24px; margin: 0; }
+  button { font: inherit; font-weight: 600; padding: 8px 18px; border: 1px solid currentColor; border-radius: 6px; background: transparent; color: inherit; cursor: pointer; }
+  button:disabled { opacity: .5; cursor: default; }
+  #summary { font-weight: 600; margin: 20px 0 4px; }
+  #time { color: var(--dim); font-size: 14px; margin: 0 0 16px; }
+  ul { list-style: none; margin: 0 0 24px; padding: 0; border-top: 1px solid var(--line); }
+  li { display: grid; grid-template-columns: 28px minmax(120px, 1fr) 2fr; gap: 4px 8px; padding: 10px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+  .fix { grid-column: 2 / -1; font-size: 14px; color: var(--dim); }
+  .ok { color: var(--ok); } .ng { color: var(--ng); }
+</style>
+</head>
+<body>
+<header>
+  <h1 id="board">Jetson 상태 확인</h1>
+  <button id="check" type="button">다시 확인</button>
+</header>
+<p id="summary" role="status"></p>
+<p id="time"></p>
+<ul id="checks"></ul>
+<ul id="infos"></ul>
+<script>
+const $ = id => document.getElementById(id);
+
+function span(text, className = "") {
+  const element = document.createElement("span");
+  element.textContent = text;
+  element.className = className;
+  return element;
+}
+
+function row(mark, markClass, item) {
+  const li = document.createElement("li");
+  li.append(span(mark, markClass), span(item.name), span(item.value));
+  if (item.fix) li.append(span("할 일: " + item.fix, "fix"));
+  return li;
+}
+
+async function check() {
+  $("check").disabled = true;
+  $("summary").className = "";
+  $("summary").textContent = "확인하는 중…";
+  try {
+    const response = await fetch("/api/check");
+    if (!response.ok) throw new Error("HTTP " + response.status);
+    const report = await response.json();
+    const failed = report.checks.filter(item => !item.ok).length;
+    $("board").textContent = report.board;
+    $("summary").textContent = failed ? `${failed}개 항목을 고쳐야 합니다` : "모든 항목 통과";
+    $("summary").className = failed ? "ng" : "ok";
+    const gap = (Date.parse(report.checked_at) - Date.now()) / 1000;
+    $("time").textContent = `보드 시각 ${report.checked_at.replace("T", " ").replace(/\.\d+/, " ")} · 이 컴퓨터와 차이 ${gap.toFixed(1)}초`;
+    $("checks").replaceChildren(...report.checks.map(item => row(item.ok ? "✔" : "✘", item.ok ? "ok" : "ng", item)));
+    $("infos").replaceChildren(...report.infos.map(item => row("·", "", item)));
+  } catch (error) {
+    // 예전 결과를 지금 상태로 오해하지 않도록 비운다
+    $("checks").replaceChildren();
+    $("infos").replaceChildren();
+    $("time").textContent = "";
+    $("summary").textContent = "보드의 확인 서버가 응답하지 않습니다. 노트북에서 check.ps1을 다시 실행하세요. 실행한 창을 닫으면 서버도 꺼집니다. (" + error.message + ")";
+    $("summary").className = "ng";
+  } finally {
+    $("check").disabled = false;
+  }
+}
+
+$("check").addEventListener("click", check);
+check();
+</script>
+</body>
+</html>

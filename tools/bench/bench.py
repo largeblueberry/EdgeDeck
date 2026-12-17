@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""ONNX 모델의 TensorRT 추론 속도와 발열·전력·메모리를 함께 잰다. 보드에서 실행한다.
+
+  python3 bench.py models/yolo26n.onnx                    FP16, 30초
+  python3 bench.py models/yolo26n.onnx --precision fp32
+
+모델 추론만 잰다 (입력은 무작위 값). 카메라 읽기, 전처리, 후처리는 들어가지 않는다.
+엔진이 없으면 먼저 만든다. 몇 분 걸리고, 한 번 만들면 다시 쓴다.
+"""
+import argparse
+import json
+import re
+import subprocess
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+TRTEXEC = "/usr/src/tensorrt/bin/trtexec"
+BOARD_CHECK = Path(__file__).resolve().parent.parent / "board_check" / "board_check.py"
+RESULTS = Path(__file__).resolve().parent / "results"
+
+
+def run_trtexec(*options):
+    result = subprocess.run([TRTEXEC, *options], capture_output=True, text=True)
+    output = result.stdout + result.stderr
+    if result.returncode != 0 or "PASSED" not in output:
+        errors = [line for line in output.splitlines() if "[E]" in line] or output.splitlines()[-15:]
+        raise RuntimeError("trtexec 실패:\n" + "\n".join(errors))
+    return output
+
+
+def ensure_engine(onnx, precision):
+    """엔진이 있으면 그대로 쓰고, 없거나 모델보다 오래됐으면 만든다."""
+    engine = onnx.with_name(f"{onnx.stem}_{precision}.engine")
+    if engine.exists() and engine.stat().st_mtime >= onnx.stat().st_mtime:
+        return engine
+    print(f"엔진을 만드는 중 ({precision}). 몇 분 걸립니다", file=sys.stderr, flush=True)
+    partial = engine.with_suffix(".partial")  # 도중에 끊겨도 반쪽 엔진을 쓰지 않게 한다
+    options = [f"--onnx={onnx}", f"--saveEngine={partial}", "--skipInference"]
+    if precision == "fp16":
+        options.append("--fp16")
+    run_trtexec(*options)
+    partial.rename(engine)
+    return engine
+
+
+def parse_trtexec(output):
+    def find(pattern):
+        match = re.search(pattern, output)
+        if not match:
+            raise RuntimeError(f"trtexec 출력에서 값을 찾지 못함: {pattern}")
+        return match.group(1)
+
+    def number(pattern):
+        return float(find(pattern))
+
+    latency = r"\] Latency: .*?"
+    return {
+        "mean_ms": number(latency + r"mean = ([\d.]+) ms"),
+        "median_ms": number(latency + r"median = ([\d.]+) ms"),
+        "p99_ms": number(latency + r"percentile\(99%\) = ([\d.]+) ms"),
+        "throughput_fps": number(r"Throughput: ([\d.]+) qps"),
+        "input": find(r"Input binding for \S+ with dimensions (\S+)"),
+    }
+
+
+def parse_tegrastats(line):
+    cores = [int(value) for value in re.findall(r"(\d+)%@", line.split("CPU [")[1].split("]")[0])]
+    return {
+        "power_w": int(re.search(r"VDD_IN (\d+)mW", line).group(1)) / 1000,
+        "temp_c": float(re.search(r"tj@([\d.]+)C", line).group(1)),
+        "ram_mb": int(re.search(r"RAM (\d+)/", line).group(1)),
+        "gpu_pct": int(re.search(r"GR3D_FREQ (\d+)%", line).group(1)),
+        "cpu_pct": sum(cores) / len(cores),
+    }
+
+
+class Monitor:
+    """측정하는 동안 tegrastats를 0.5초마다 읽어 모은다."""
+
+    def __enter__(self):
+        self.samples = []  # (시각, 값)
+        self.process = subprocess.Popen(["tegrastats", "--interval", "500"], stdout=subprocess.PIPE, text=True)
+        self.thread = threading.Thread(target=self._read, daemon=True)
+        self.thread.start()
+        return self
+
+    def _read(self):
+        for line in self.process.stdout:
+            try:
+                self.samples.append((time.monotonic(), parse_tegrastats(line)))
+            except (AttributeError, IndexError, ValueError, ZeroDivisionError):
+                continue  # 잘리거나 값이 빠진 줄은 버린다
+
+    def __exit__(self, *args):
+        self.process.terminate()
+        self.process.wait()
+        self.thread.join(timeout=2)
+
+    def between(self, start, end):
+        return [value for when, value in self.samples if start <= when <= end]
+
+
+def mean(samples, key):
+    return sum(sample[key] for sample in samples) / len(samples)
+
+
+def measure(engine, seconds):
+    with Monitor() as monitor:
+        time.sleep(3)
+        idle_end = time.monotonic()
+        output = run_trtexec(f"--loadEngine={engine}", f"--duration={seconds}", "--warmUp=2000")
+        end = time.monotonic()
+    idle = monitor.between(0, idle_end)
+    # 엔진을 읽는 시간과 끝난 뒤의 값을 빼고, 추론하던 구간만 쓴다
+    busy = monitor.between(end - seconds, end - 1)
+    if not idle or not busy:
+        raise RuntimeError("tegrastats 값을 모으지 못함")
+    return {
+        **parse_trtexec(output),
+        "power_w_mean": round(mean(busy, "power_w"), 2),
+        "power_w_idle": round(mean(idle, "power_w"), 2),
+        "temp_c_start": idle[0]["temp_c"],
+        "temp_c_max": max(sample["temp_c"] for sample in busy),
+        "ram_mb_max": max(sample["ram_mb"] for sample in busy),
+        "ram_mb_idle": round(mean(idle, "ram_mb")),
+        "gpu_pct": round(mean(busy, "gpu_pct")),
+        "cpu_pct": round(mean(busy, "cpu_pct")),
+        "samples": len(busy),
+    }
+
+
+def read_board():
+    """어떤 상태의 보드에서 쟀는지 함께 남긴다."""
+    # 통과하지 못한 항목이 있으면 종료 코드가 1이므로, 종료 코드 대신 출력으로 판단한다
+    result = subprocess.run([sys.executable, BOARD_CHECK, "--json"], capture_output=True, text=True)
+    try:
+        report = json.loads(result.stdout)
+    except json.JSONDecodeError:
+        raise RuntimeError(f"보드 상태를 읽지 못함 ({BOARD_CHECK}):\n{result.stderr.strip()}")
+    # 전원 모드를 일부러 바꿔 재기도 하므로 멈추지 않고 알리기만 한다
+    for item in report["checks"]:
+        if not item["ok"]:
+            print(f"기준과 다름: {item['name']} = {item['value']}", file=sys.stderr, flush=True)
+    return {"ok": report["ok"], **{item["name"]: item["value"] for item in report["checks"]}}
+
+
+def to_row(result):
+    m = result["measured"]
+    cells = [
+        result["measured_at"][:10], result["model"], result["precision"].upper(), m["input"],
+        result["board"]["전원 모드"], f"{m['mean_ms']:.2f} / {m['p99_ms']:.2f}", f"{m['throughput_fps']:.0f}",
+        f"{m['gpu_pct']} / {m['cpu_pct']}", f"{m['ram_mb_max']} (대기 {m['ram_mb_idle']})",
+        f"{m['power_w_mean']:.1f} (대기 {m['power_w_idle']:.1f})", f"{m['temp_c_start']:.0f} → {m['temp_c_max']:.0f}",
+    ]
+    return "| " + " | ".join(cells) + " |"
+
+
+def main():
+    parser = argparse.ArgumentParser(description="TensorRT 추론 측정")
+    parser.add_argument("onnx", type=Path)
+    parser.add_argument("--precision", choices=["fp16", "fp32"], default="fp16")
+    parser.add_argument("--seconds", type=int, default=30)
+    args = parser.parse_args()
+    if not args.onnx.is_file():
+        parser.error(f"모델이 없음: {args.onnx}")
+    if args.seconds < 5:
+        parser.error("--seconds는 5 이상")
+
+    engine = ensure_engine(args.onnx, args.precision)
+    result = {
+        "measured_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "model": args.onnx.stem,
+        "precision": args.precision,
+        "seconds": args.seconds,
+        "board": read_board(),
+        "measured": measure(engine, args.seconds),
+    }
+    RESULTS.mkdir(exist_ok=True)
+    name = f"{result['measured_at'][:19].replace(':', '')}_{result['model']}_{args.precision}.json"
+    (RESULTS / name).write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(to_row(result))
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except RuntimeError as error:
+        sys.exit(str(error))
