@@ -42,11 +42,12 @@ def explain_reason(reason):
 
 def action_that_ended(run, history):
     """이 실행이 끝난 바로 뒤에 기록된 동작. 시각만 보지 않고 버전도 맞아야 한다."""
-    for entry in history:
-        gap = entry["ts"] - run["last_ts"]
-        if run["release"] and run["release"] in (entry["before"], entry["commit"]) and -1 <= gap <= ACTION_SECONDS:
-            return entry
-    return None
+    if not run["release"]:
+        return None
+    near = [(entry["ts"] - run["last_ts"], entry) for entry in history if run["release"] in (entry["before"], entry["commit"])]
+    near = [(gap, entry) for gap, entry in near if -1 <= gap <= ACTION_SECONDS]
+    # 멈춘 뒤에 기록된 것이 먼저다. 시작하자마자 멈추면 이 실행을 시작한 동작도 1초 안에 있다
+    return min(near, key=lambda item: (item[0] < -0.1, abs(item[0])), default=(None, None))[1]
 
 
 def explain_run(run, history):

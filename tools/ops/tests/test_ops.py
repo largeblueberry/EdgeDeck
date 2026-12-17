@@ -101,6 +101,14 @@ class WhyItEndedTest(unittest.TestCase):
     def test_out_of_memory_is_not_reported_as_a_plain_kill(self):
         self.assertIn("메모리", self.why(system_lines=OOM)["title"])
 
+    def test_stopped_right_after_it_started(self):
+        """시작한 동작이 아니라 멈춘 동작을 이유로 말해야 한다."""
+        stopped = {"last_event": "stop", "reason": "SIGTERM"}
+        ended = run(**stopped)["last_ts"]
+        started, stop = entry("mode", A, A, ts=ended - 0.5), entry("stop", A, A, ts=ended + 0.02)
+        self.assertIn("사람이", self.why(started, stop, **stopped)["title"])
+        self.assertIn("다시 시작", self.why(started, entry("start", A, A, ts=ended + 5), entry("stop", A, A, ts=ended + 20), **stopped)["title"])
+
     def test_unrecorded_cause_is_said_to_be_unrecorded(self):
         for result in (self.why(), self.why(last_event="stop", reason="SIGTERM")):
             self.assertIn("기록에 없습니다", result["why"])

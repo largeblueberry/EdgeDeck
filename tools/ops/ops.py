@@ -26,6 +26,7 @@ from board import NO_WINDOW, SSH_OPTIONS, BoardError, change_power_mode, load_ad
 import handoff
 from analyze import analyze
 from board_side import parse_lines
+from ending import describe_ending
 from environment import changes_text, check_engine, check_linger, check_needs, find_changes
 from explain import explain_reason, explain_run, explain_state
 
@@ -84,6 +85,9 @@ def on_board(address, *arguments, script=BOARD_SIDE, timeout=90):
     return data
 
 
+_runs = {}  # 마지막으로 읽은 실행 요약들. 실행 하나를 분석할 때 멈춘 이유와 시스템 로그를 여기서 찾는다
+
+
 def read_state(address):
     """화면 한 장에 필요한 것을 모두 모은다."""
     status = on_board(address, "status", timeout=30)
@@ -93,6 +97,7 @@ def read_state(address):
         run["live"] = status["running"] and index == 0
         if not run["live"]:
             run["ended"] = explain_run(run, history)
+        _runs[run["run"]] = run
     for entry in history:
         entry["about"] = describe(entry["commit"]) if entry["commit"] else None
         if not entry["ok"]:
@@ -147,14 +152,21 @@ def read_log(address, run):
 _reports = {}  # 끝난 실행은 다시 받아 분석하지 않는다
 
 
-def read_run(address, run):
+def read_run(address, run_id):
     """실행 하나를 처음부터 끝까지 분석한 결과. 원본은 노트북으로 받아 여기서 분석한다. 추론 전에 끝났으면 None."""
-    if run in _reports:
-        return _reports[run]
-    events = parse_lines(gzip.decompress(read_log(address, run)).decode("utf-8", errors="ignore"))
+    if run_id in _reports:
+        return _reports[run_id]
+    if run_id not in _runs:
+        read_state(address)
+    run = _runs.get(run_id)
+    if not run:
+        raise BoardError("오래돼서 지워진 실행입니다.")
+    events = parse_lines(gzip.decompress(read_log(address, run_id)).decode("utf-8", errors="ignore"))
     report = analyze(events)
-    if events and events[-1]["event"] in ("stop", "error"):
-        _reports[run] = report
+    if report and not run["live"] and run["ended"]["level"] == "bad":
+        report["ending"] = describe_ending(run, report, events)
+    if not run["live"]:
+        _reports[run_id] = report
     return report
 
 

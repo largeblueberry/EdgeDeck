@@ -1,6 +1,6 @@
 // 실행 하나: 도는 동안 무슨 일이 있었나. 판정과 문장은 analyze.py가 만든다.
 import { logAddress } from "../api.js";
-import { clock, speedChart } from "../chart.js";
+import { clock, endingChart, speedChart } from "../chart.js";
 import { $, commitText, line, pair, when } from "../parts.js";
 
 let shown = null;  // 저장할 보고서의 파일 이름에 쓴다
@@ -30,11 +30,11 @@ export function draw(run, report) {
   $("run-again").disabled = false;
   $("run-save").disabled = $("run-ask").disabled = false;
   const about = `${run.about ? commitText(run.about) : "버전 모름"}, ${when(run.started_ts)}에 시작`;
-  const parts = report
+  const parts = report?.ending ? broken(run, report, about) : report
     ? [heading(report.title, report.level === "idle" ? "" : report.level), ...(report.detail ? [line(report.detail)] : []), line(about, "dim"),
       panel("속도", speedChart(report)), panel("눈여겨볼 때", moments(report)), panel("기록에 없는 것", missing(report))]
     : [heading("추론을 시작하기 전에 끝났습니다"), line(about, "dim")];
-  parts.push(panel(run.live ? "지금" : "멈춘 이유", ending(run, report)));
+  if (!report?.ending) parts.push(panel(run.live ? "지금" : "멈춘 이유", ending(run, report)));
   if (report) parts.push(panel("전체 요약", facts(report)));
   $("run-report").replaceChildren(...parts);
 
@@ -43,6 +43,54 @@ export function draw(run, report) {
   link.download = "";
   link.textContent = "원본 데이터 받기";
   $("run-raw").replaceChildren(link, ` 스크립트로 직접 분석할 때만 필요합니다. 한 줄에 사건 하나씩 적힌 글자 파일을 압축한 것입니다(.jsonl.gz).`);
+}
+
+/** 비정상으로 멈춘 실행. 결론, 멈추기 전 1분, 근거, 나머지 순서로 보여 준다. */
+function broken(run, report, about) {
+  const { title, why, todo } = run.ended, whole = document.createElement("div");
+  whole.append(line(`${report.title}. ${report.detail}`), speedChart(report));
+  return [heading(title, "bad"), line(why), ...(todo ? [line("할 일: " + todo)] : []), line(about, "dim"),
+    panel(`멈추기 전 ${report.ending.seconds}초`, endingChart(report.ending)), evidence(report.ending),
+    panel("기록에 없는 것", missing(report)), panel("도는 동안의 속도", whole), panel("눈여겨볼 때", moments(report))];
+}
+
+const exact = ts => new Date(ts * 1000).toTimeString().slice(0, 8);  // 20:15:08
+
+/** 수만 줄에서 고른 근거. 저장한 보고서에서도 펼 수 있게 원문은 스크립트 없이 열린다. */
+function evidence({ lines, total }) {
+  const box = document.createElement("div"), head = document.createElement("div"), title = document.createElement("h2"), copy = document.createElement("button");
+  const list = document.createElement("ol"), raw = document.createElement("details"), summary = document.createElement("summary"), original = document.createElement("pre");
+  const decisive = lines.some(item => item.level === "key");
+  box.className = "panel evidence";
+  title.textContent = "근거";
+  copy.textContent = "복사";
+  head.className = "head";
+  head.append(title, copy);
+  for (const { ts, who, text, level, hidden } of lines) {
+    if (hidden) list.append(row("gap", "", "", `⋯ 기록 ${hidden.toLocaleString()}줄 줄임`));
+    list.append(row(level === "key" ? "decisive" : level, exact(ts), who, text));
+  }
+  original.textContent = lines.map(item => `${exact(item.ts)}  ${item.who}  ${item.raw || item.text + " (기록의 간격으로 셈함)"}`).join("\n");
+  summary.textContent = "원문 보기";
+  raw.append(summary, original);
+  copy.addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(`${title.textContent}\n${lines.map(item => `${exact(item.ts)}  ${item.who}  ${item.text}`).join("\n")}\n\n원문\n${original.textContent}`);
+      copy.textContent = "복사했습니다";
+    } catch {
+      raw.open = true;  // 직접 골라 복사할 수 있게 펴 준다
+      copy.textContent = "복사하지 못함";
+    }
+  });
+  box.append(head, list, line(`${decisive ? "빨간 줄이 이렇게 판단한 근거입니다." : "멈춘 이유를 직접 알려 주는 기록은 없습니다."} 전체 ${total.toLocaleString()}줄에서 ${lines.length}줄을 골랐습니다.`, "small dim"), raw);
+  return box;
+}
+
+function row(level, ...cells) {
+  const li = document.createElement("li");
+  li.className = level;
+  li.append(...cells.map(text => { const span = document.createElement("span"); span.textContent = text; return span; }));
+  return li;
 }
 
 function heading(text, className = "") {
@@ -105,7 +153,7 @@ function facts(report) {
 async function save() {
   const style = await (await fetch("/style.css")).text();
   const report = $("run-report").cloneNode(true);
-  for (const element of report.querySelectorAll(".tip, .cursor")) element.remove();
+  for (const element of report.querySelectorAll(".tip, .cursor, button")) element.remove();
   const html = `<!DOCTYPE html>\n<html lang="ko">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1">\n`
     + `<title>실행 보고서 ${shown.run}</title>\n<style>\n${style}</style>\n</head>\n<body class="report">\n<main>${report.innerHTML}</main>\n</body>\n</html>\n`;
   const link = document.createElement("a");

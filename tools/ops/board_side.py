@@ -28,7 +28,7 @@ SHOW_RUNS = 10
 TAIL_BYTES = 256 * 1024  # 30 FPS로 약 45초
 HEAD_BYTES = 64 * 1024  # 켠 직후 약 10초
 WARMUP_SECONDS = 6  # 켠 직후에 놓친 장면은 이상으로 세지 않는다. analyze.py와 같다
-FACTS_VERSION = 2  # 모으는 사실이 바뀌면 올린다. 저장해 둔 것을 버리고 다시 모은다
+FACTS_VERSION = 3  # 모으는 사실이 바뀌면 올린다. 저장해 둔 것을 버리고 다시 모은다
 
 
 # --- 판단만 하는 함수: 보드 없이 시험한다 ---
@@ -73,6 +73,14 @@ def parse_lines(text):
         except ValueError:
             continue
     return events
+
+
+def pick_system_log(text):
+    """mono는 부팅한 뒤 지난 초. 프로그램 기록의 mono와 같은 시계라서 시각이 뛰어도 한 줄로 이을 수 있다."""
+    lines = [{"mono": int(entry["__MONOTONIC_TIMESTAMP"]) / 1e6, "text": entry.get("MESSAGE")} for entry in parse_lines(text)]
+    # 글자가 아닌 것이 섞인 줄은 숫자 목록으로 온다. 프로세스마다 한 줄씩 나오는 것과 CPU 사용량은 이유가 아니다
+    return [line for line in lines if isinstance(line["text"], str) and line["text"].startswith(f"{UNIT}:")
+            and "Killing process" not in line["text"] and "Consumed" not in line["text"]]
 
 
 # --- 보드를 읽고 바꾸는 함수 ---
@@ -272,15 +280,13 @@ def preflight(engine=None):
             "releases": sorted(folder.name for folder in RELEASES.glob("[!.]*"))}
 
 
-def system_lines(invocation):
+def read_system_log(invocation):
     """이 실행에 대해 systemd가 남긴 줄. 메모리 부족이나 강제 종료는 프로그램이 스스로 기록하지 못한다."""
     if not invocation:
         return []
-    output = subprocess.run(["journalctl", "--no-pager", "-o", "cat", f"USER_INVOCATION_ID={invocation}"],
-                            capture_output=True, text=True, timeout=10).stdout
-    # 프로세스마다 한 줄씩 나오는 것과 CPU 사용량은 이유가 아니다
-    return [line for line in output.splitlines() if line.startswith(f"{UNIT}:")
-            and "Killing process" not in line and "Consumed" not in line]
+    return pick_system_log(subprocess.run(
+        ["journalctl", "--no-pager", "-o", "json", "--output-fields=MESSAGE", f"USER_INVOCATION_ID={invocation}"],
+        capture_output=True, text=True, timeout=10).stdout)
 
 
 def boot_ended_cleanly(boot):
@@ -309,6 +315,7 @@ def collect_facts(file, boot_now):
     alive = [event for event in events if event["event"] == "alive"]
     latencies = sorted(event["latency_ms"] for event in frames)
     clocks = [event["gpu_mhz"] for event in alive if "gpu_mhz" in event]
+    system = read_system_log(first.get("invocation"))
     window = frames[-1]["mono"] - frames[0]["mono"] if len(frames) > 1 else 0
     return {
         "run": last["run"], "release": first.get("release"), "fps": first.get("fps"), "power_mode": first.get("power_mode"),
@@ -325,7 +332,7 @@ def collect_facts(file, boot_now):
         "temp_c": max((event["temp_c"] for event in alive if "temp_c" in event), default=None),
         "mem_free_mb": min((event["mem_free_mb"] for event in alive if "mem_free_mb" in event), default=None),
         "gpu_mhz": round(sum(clocks) / len(clocks)) if clocks else None,
-        "system_lines": system_lines(first.get("invocation")),
+        "system_log": system, "system_lines": [line["text"] for line in system],
         "boot_ended_cleanly": boot_ended_cleanly(last["boot"]) if last["boot"] != boot_now else None,
     }
 

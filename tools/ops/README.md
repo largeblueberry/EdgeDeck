@@ -2,6 +2,18 @@
 
 Jetson 보드에 프로그램을 배포하고, 잘 도는지 보고, 문제가 생기면 되돌리는 Windows용 도구입니다. 라즈베리파이 같은 Linux 보드에도 쓸 수 있습니다. 보드마다 한 번 준비하면 그다음부터는 아이콘만 누르면 됩니다.
 
+## 보드 없이 먼저 보기
+
+Git과 Python만 있으면 예시 데이터로 화면을 볼 수 있습니다. 저장소를 받은 폴더에서 실행하세요. 버튼도 눌러 볼 수 있고, 실제 보드에는 접속하지 않습니다.
+
+```powershell
+python tools\ops\demo.py            # 잘 돌고 있는 보드
+python tools\ops\demo.py crash      # 메모리가 부족해 꺼진 보드
+python tools\ops\demo.py offline    # 연결이 끊겼다 돌아오는 보드
+```
+
+창을 닫으면 끝납니다. 수치는 모두 지어낸 것입니다.
+
 ## 준비 (처음 한 번)
 
 1. 노트북에 [Git](https://git-scm.com/downloads/win)과 [Python](https://www.python.org/downloads/windows/)을 설치하세요. Python은 설치 첫 화면에서 **Add python.exe to PATH**를 켜세요

@@ -98,6 +98,10 @@ def build(run, report, runs, history, board, commits, program):
                  for miss in misses[:MAX_MISSES]]) + more)
         sections.append("## 기록에 없는 것\n" + "\n".join(f"- {name}" for name in report["missing"]))
 
+    if report and report.get("ending"):
+        ending = report["ending"]
+        sections.append("## 멈추기 직전 (기록에서 고른 줄)\n" + "\n".join(
+            f"- {moment(item['ts'])} {item['who']}: {item['text']}" + (f" [원문: {item['raw']}]" if item["raw"] else "") for item in ending["lines"]))
     if commits:
         sections.append("## 바로 앞 버전에서 바뀐 것 (커밋 제목)\n" + "\n".join(f"- {text}" for text in commits))
     near = [entry for entry in history if run["started_ts"] - 60 <= entry["ts"] <= run["last_ts"] + 60]
