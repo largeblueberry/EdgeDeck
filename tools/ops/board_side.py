@@ -6,6 +6,7 @@
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,9 @@ BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
 CHECK_SECONDS = 10  # 이 안에 새 기록이 쌓이지 않으면 실패로 본다
 ALIVE_NEEDED = 2
 KEEP_RELEASES = 3
+SHOW_RUNS = 10
+TAIL_BYTES = 256 * 1024  # 30 FPS로 약 45초
+FACTS_VERSION = 1  # 모으는 사실이 바뀌면 올린다. 저장해 둔 것을 버리고 다시 모은다
 
 
 # --- 판단만 하는 함수: 보드 없이 시험한다 ---
@@ -34,7 +38,7 @@ def good_versions(history):
     """
     versions = []
     for entry in history:
-        if not entry["ok"] or entry["action"] == "stop":
+        if not entry["ok"] or entry["action"] in ("stop", "mode"):
             continue
         dropped = {entry["commit"]}
         if entry["action"] == "rollback":
@@ -89,6 +93,12 @@ def is_measuring():
     return subprocess.run(["pgrep", "-f", "[b]ench.py models/"], stdout=subprocess.DEVNULL).returncode == 0
 
 
+def power_mode():
+    output = subprocess.run(["nvpmodel", "-q"], capture_output=True, text=True, timeout=10).stdout
+    found = re.search(r"NV Power Mode: (.+)", output)
+    return found.group(1).strip() if found else None
+
+
 def current_version():
     return CURRENT.resolve().name if CURRENT.is_symlink() else None
 
@@ -97,9 +107,9 @@ def read_history():
     return parse_lines(HISTORY.read_text(encoding="utf-8")) if HISTORY.exists() else []
 
 
-def record(action, commit, before, ok, reason=None, restored=None):
+def record(action, commit, before, ok, reason=None, restored=None, mode=None):
     entry = {"ts": round(time.time(), 3), "boot": BOOT_ID.read_text().split("-")[0], "action": action, "commit": commit,
-             "before": before, "ok": ok, "reason": reason, "restored": restored}
+             "before": before, "ok": ok, "reason": reason, "restored": restored, "mode": mode}
     with open(HISTORY, "a", encoding="utf-8") as file:
         file.write(json.dumps(entry, ensure_ascii=False) + "\n")
         file.flush()
@@ -171,7 +181,7 @@ def remove_old_releases():
 
 # --- 명령 ---
 
-def activate(action, commit):
+def activate(action, commit, mode=None):
     if is_measuring():  # 배포, 시작, 되돌리기 모두 여기를 지난다
         raise RuntimeError("성능 측정이 돌고 있어 시작하지 않음. 측정이 끝난 뒤 다시 시도")
     before, was_running = current_version(), is_running()
@@ -192,7 +202,7 @@ def activate(action, commit):
                 restored = before
         elif before is None:
             CURRENT.unlink(missing_ok=True)
-    entry = record(action, commit, before, ok=reason is None, reason=reason, restored=restored)
+    entry = record(action, commit, before, ok=reason is None, reason=reason, restored=restored, mode=mode)
     remove_old_releases()
     return entry
 
@@ -215,6 +225,16 @@ def stop():
     return record("stop", current_version(), current_version(), ok=True)
 
 
+def mode_changed(mode):
+    """전원 모드는 비밀번호가 필요해서 이미 바꾼 뒤에 불린다. 돌고 있으면 다시 시작한다.
+
+    프로그램은 켜질 때의 모드만 기록한다. 그대로 두면 한 실행에 두 모드의 속도가 섞여 비교가 틀어진다.
+    """
+    if is_running():
+        return activate("mode", current_version(), mode)
+    return record("mode", None, None, ok=True, mode=mode)  # 프로그램과 상관없는 기록이라 버전을 적지 않는다
+
+
 def preflight():
     """배포를 막아야 하는 것만 본다. 버전과 저장 공간은 board_check가 본다."""
     problems = []
@@ -228,38 +248,98 @@ def preflight():
     return {"problems": problems, "releases": sorted(folder.name for folder in RELEASES.glob("[!.]*"))}
 
 
-def latest_run():
-    """가장 최근 실행의 요약. 파일이 커도 앞 한 줄과 뒤쪽만 읽는다."""
-    files = sorted(LOGS.glob("*/infer.jsonl"), key=lambda file: file.stat().st_mtime)
-    if not files:
+def system_lines(invocation):
+    """이 실행에 대해 systemd가 남긴 줄. 메모리 부족이나 강제 종료는 프로그램이 스스로 기록하지 못한다."""
+    if not invocation:
+        return []
+    output = subprocess.run(["journalctl", "--no-pager", "-o", "cat", f"USER_INVOCATION_ID={invocation}"],
+                            capture_output=True, text=True, timeout=10).stdout
+    # 프로세스마다 한 줄씩 나오는 것과 CPU 사용량은 이유가 아니다
+    return [line for line in output.splitlines() if line.startswith(f"{UNIT}:")
+            and "Killing process" not in line and "Consumed" not in line]
+
+
+def boot_ended_cleanly(boot):
+    """그때 켜져 있던 보드가 정상으로 꺼졌는지. 시스템 로그가 없으면 None."""
+    boots = subprocess.run(["journalctl", "--no-pager", "--list-boots"], capture_output=True, text=True, timeout=10).stdout
+    found = re.search(rf"\b{boot}[0-9a-f]{{24}}\b", boots)
+    if not found:
         return None
-    with open(files[-1], "rb") as file:
-        first = parse_lines(file.readline().decode("utf-8"))
-        file.seek(max(0, files[-1].stat().st_size - 256 * 1024))
-        events = parse_lines(file.read().decode("utf-8", errors="ignore"))
+    end = subprocess.run(["journalctl", "--no-pager", "-o", "cat", "-n", "200", f"_BOOT_ID={found.group()}"],
+                         capture_output=True, text=True, timeout=10).stdout
+    return any(text in end for text in ("Reached target System Reboot", "Reached target System Power Off",
+                                        "Reached target Reboot", "Reached target Power-Off", "systemd-shutdown", "Journal stopped"))
+
+
+def collect_facts(file, boot_now):
+    """실행 하나의 요약. 파일이 커도 앞 한 줄과 뒤쪽만 읽는다."""
+    with open(file, "rb") as opened:
+        first = parse_lines(opened.readline().decode("utf-8", errors="ignore"))
+        opened.seek(max(0, file.stat().st_size - TAIL_BYTES))
+        events = parse_lines(opened.read().decode("utf-8", errors="ignore"))
     if not first or not events:
         return None
-    latencies = sorted(event["latency_ms"] for event in events if event["event"] == "frame")
+    first, last = first[0], events[-1]
+    frames = [event for event in events if event["event"] == "frame"]
     alive = [event for event in events if event["event"] == "alive"]
-    last = events[-1]
-    same_boot = last["boot"] == BOOT_ID.read_text().split("-")[0]
+    latencies = sorted(event["latency_ms"] for event in frames)
+    clocks = [event["gpu_mhz"] for event in alive if "gpu_mhz" in event]
+    window = frames[-1]["mono"] - frames[0]["mono"] if len(frames) > 1 else 0
     return {
-        "run": last["run"], "release": first[0].get("release"), "fps": first[0].get("fps"),
-        "power_mode": first[0].get("power_mode"), "started_ts": first[0]["ts"], "last_ts": last["ts"],
-        "last_event": last["event"], "reason": last.get("reason"), "same_boot": same_boot,
-        "silent_seconds": round(time.monotonic() - last["mono"], 1) if same_boot else None,
-        "samples": len(latencies), "mean_ms": round(sum(latencies) / len(latencies), 2) if latencies else None,
+        "run": last["run"], "release": first.get("release"), "fps": first.get("fps"), "power_mode": first.get("power_mode"),
+        "boot": last["boot"], "started_ts": first["ts"], "last_ts": last["ts"], "last_mono": last["mono"],
+        "seconds": round(last["mono"] - first["mono"], 1), "last_event": last["event"], "reason": last.get("reason"),
+        "frames": alive[-1]["frames"] if alive else len(frames), "skipped": alive[-1]["skipped"] if alive else 0,
+        # 아래는 모두 마지막 약 45초의 값이다
+        "samples": len(latencies), "window_seconds": round(window, 1),
+        "fps_actual": round((len(frames) - 1) / window, 2) if window else None,
+        "recent_skipped": alive[-1]["skipped"] - alive[0]["skipped"] if alive else 0,
+        "mean_ms": round(sum(latencies) / len(latencies), 2) if latencies else None,
         "p99_ms": latencies[int(len(latencies) * 0.99)] if latencies else None,
-        "frames": alive[-1]["frames"] if alive else None, "skipped": alive[-1]["skipped"] if alive else None,
+        "temp_c": max((event["temp_c"] for event in alive if "temp_c" in event), default=None),
+        "mem_free_mb": min((event["mem_free_mb"] for event in alive if "mem_free_mb" in event), default=None),
+        "gpu_mhz": round(sum(clocks) / len(clocks)) if clocks else None,
+        "system_lines": system_lines(first.get("invocation")),
+        "boot_ended_cleanly": boot_ended_cleanly(last["boot"]) if last["boot"] != boot_now else None,
     }
+
+
+def read_facts(file, boot_now):
+    """끝난 실행은 한 번만 모으고 저장한다. 시스템 로그는 오래되면 지워지고, 매번 읽으면 추론을 방해한다."""
+    saved = file.with_name("facts.json")
+    try:
+        facts = json.loads(saved.read_text(encoding="utf-8"))
+        if facts["version"] == FACTS_VERSION:
+            return facts
+    except (OSError, ValueError, KeyError):
+        pass
+    facts = collect_facts(file, boot_now)
+    if facts and (facts["boot"] != boot_now or time.monotonic() - facts["last_mono"] > 60):
+        saved.write_text(json.dumps({**facts, "version": FACTS_VERSION}), encoding="utf-8")
+    return facts
+
+
+def read_runs():
+    """최근 실행을 새것부터 돌려준다. 지금 도는 실행은 저장해 둔 것을 쓰지 않도록 따로 다룬다."""
+    boot_now, running = BOOT_ID.read_text().split("-")[0], is_running()
+    files = sorted(LOGS.glob("*/infer.jsonl"), key=lambda file: file.stat().st_mtime, reverse=True)
+    runs = []
+    for index, file in enumerate(files[:SHOW_RUNS]):
+        facts = collect_facts(file, boot_now) if running and index == 0 else read_facts(file, boot_now)
+        if facts:
+            facts["same_boot"] = facts["boot"] == boot_now
+            facts["silent_seconds"] = round(time.monotonic() - facts["last_mono"], 1) if facts["same_boot"] else None
+            runs.append(facts)
+    return runs
 
 
 def status():
     state, running = service_state(), is_running()
     since = int(state.get("ActiveEnterTimestampMonotonic") or 0) / 1e6
-    return {"current": current_version(), "running": running, "result": state.get("Result"),
+    runs = read_runs()
+    return {"current": current_version(), "running": running, "power_mode": power_mode(), "result": state.get("Result"),
             "running_seconds": round(time.monotonic() - since, 1) if running else None,
-            "rollback_to": rollback_target(), "run": latest_run(), "history": read_history()[-20:]}
+            "rollback_to": rollback_target(), "runs": runs, "history": read_history()[-20:]}
 
 
 def main():
@@ -279,7 +359,7 @@ def main():
                 if command == "deploy":
                     result = activate("deploy", *arguments)
                 else:
-                    result = {"rollback": rollback, "start": start, "stop": stop}[command]()
+                    result = {"rollback": rollback, "start": start, "stop": stop, "mode": mode_changed}[command](*arguments)
     except RuntimeError as error:
         result = {"error": str(error)}
     print(json.dumps(result))

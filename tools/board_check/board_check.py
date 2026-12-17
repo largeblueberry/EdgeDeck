@@ -10,6 +10,7 @@
 import argparse
 import json
 import os
+import platform
 import re
 import shutil
 import socket
@@ -18,6 +19,7 @@ import sys
 import threading
 from datetime import datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from importlib import metadata
 from pathlib import Path
 
 # 팀이 맞추기로 한 기준값. 기준이 바뀌면 여기만 고친다.
@@ -25,6 +27,9 @@ EXPECTED_L4T = "36.4.4"
 EXPECTED_POWER_MODE = "MAXN_SUPER"
 EXPECTED_TENSORRT = "10.3"
 MIN_FREE_GB = 10
+
+# NVIDIA 배포 기록에서 옮긴 짝. 보드에는 JetPack 번호가 따로 적혀 있지 않다
+JETPACK_BY_L4T = {"36.4.0": "6.1", "36.4.3": "6.2", "36.4.4": "6.2.1"}
 
 JTOP_SOCKET = "/run/jtop.sock"
 
@@ -138,6 +143,64 @@ def read_temperature():
 INFOS = [("메모리", read_memory), ("온도", read_temperature)]
 
 
+# --- 설치된 버전: 없으면 None. 컨테이너 안은 보지 않는다 ---
+
+def first_line(*command):
+    """명령의 첫 줄. 프로그램이 없거나 실패하면 None."""
+    try:
+        return run(*command).splitlines()[0].strip()
+    except (OSError, RuntimeError, IndexError, subprocess.TimeoutExpired):
+        return None
+
+
+def package(name):
+    """설치된 시스템 패키지의 버전에서 뒤에 붙는 배포 표시를 뗀다. 예: 9.3.0.75-1 → 9.3.0.75"""
+    version = first_line("dpkg-query", "-W", "-f=${Version}", name)
+    return re.split(r"[-+~]", version.split(":")[-1])[0] if version else None
+
+
+def python_package(name):
+    try:
+        return metadata.version(name)
+    except metadata.PackageNotFoundError:
+        return None
+
+
+def opencv():
+    # CUDA 없이 빌드한 OpenCV는 설치돼 있어도 GPU를 쓰지 못한다. 버전만 보면 알 수 없다
+    return first_line(sys.executable, "-c", "import cv2; "
+                      "print(cv2.__version__, '(GPU 사용 가능)' if cv2.cuda.getCudaEnabledDeviceCount() else '(CPU만 사용)')")
+
+
+def read_versions():
+    l4t = check_l4t()[1]
+    model = Path("/proc/device-tree/model").read_text().strip("\0\n")
+    ubuntu = re.search(r'PRETTY_NAME="Ubuntu ([\d.]+)', Path("/etc/os-release").read_text())
+    docker = re.search(r"[\d.]+", first_line("docker", "--version") or "")
+    ros = sorted(path.name.capitalize() for path in Path("/opt/ros").glob("*"))
+    groups = {
+        "보드": {
+            "모델": model.replace("NVIDIA ", "").replace("Engineering Reference Developer Kit ", ""),
+            "JetPack": JETPACK_BY_L4T.get(l4t), "L4T": l4t,
+            "Ubuntu": ubuntu and ubuntu.group(1), "커널": platform.release(),
+        },
+        "GPU와 추론": {
+            "CUDA": package("cuda-toolkit-12-6") or package("cuda-runtime-12-6"), "cuDNN": package("libcudnn9-cuda-12"),
+            "TensorRT": python_package("tensorrt"), "VPI": package("libnvvpi3"),
+        },
+        "Python": {
+            "Python": platform.python_version(), "numpy": python_package("numpy"), "OpenCV": opencv(),
+            "PyTorch": python_package("torch"),
+            "ONNX Runtime": python_package("onnxruntime-gpu") or python_package("onnxruntime"),
+        },
+        "로봇과 컨테이너": {
+            "ROS 2": ", ".join(ros) or None, "Docker": docker and docker.group(),
+            "NVIDIA Container Toolkit": package("nvidia-container-toolkit"), "jtop": python_package("jetson-stats"),
+        },
+    }
+    return [{"group": group, "name": name, "value": value} for group, items in groups.items() for name, value in items.items()]
+
+
 def collect():
     """모든 검사를 돌려 결과를 dict 하나로 모은다. 터미널·JSON·웹이 같은 결과를 쓴다."""
     checks = []
@@ -154,12 +217,17 @@ def collect():
         except Exception as error:
             value = f"확인 실패: {error}"
         infos.append({"name": name, "value": value})
+    try:
+        versions = read_versions()
+    except Exception:  # 버전을 못 읽어도 점검 결과는 돌려준다
+        versions = []
     return {
         "board": socket.gethostname(),
         "checked_at": datetime.now().astimezone().isoformat(timespec="milliseconds"),
         "ok": all(item["ok"] for item in checks),
         "checks": checks,
         "infos": infos,
+        "versions": versions,
     }
 
 
@@ -171,6 +239,9 @@ def print_report(report):
             print(f"      → {item['fix']}")
     for item in report["infos"]:
         print(f"  · {item['name']}: {item['value']}")
+    print("설치된 버전")
+    for item in report["versions"]:
+        print(f"  {item['name']}: {item['value'] or '없음'}")
 
 
 # --- 웹 ---

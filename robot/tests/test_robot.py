@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from board_state import BoardState
 from clock import FakeClock
 from event_log import EventLog, create_run, remove_old_runs
 from infer_node import run
@@ -58,6 +59,18 @@ class RobotTest(unittest.TestCase):
         self.assertGreaterEqual(len(times), 4)
         for before, after in zip(times, times[1:]):
             self.assertLess(after - before, 1.2)
+
+    def test_alive_carries_board_state(self):
+        log, path = self.open_log()
+        self.clock.advance(1)
+        end = self.clock.mono() + 2
+        run(lambda: self.clock.advance(0.01) or 10.0, log, self.clock, 10,
+            lambda: "SIGTERM" if self.clock.mono() >= end else None, lambda: {"temp_c": 45.5})
+        self.assertEqual({r["temp_c"] for r in self.read(path) if r["event"] == "alive"}, {45.5})
+
+    def test_unreadable_board_state_is_left_out(self):
+        state = BoardState()  # 노트북에는 보드의 파일이 없다
+        self.assertEqual(state.read(), {})
 
     def test_slow_inference_skips_instead_of_falling_behind(self):
         log, path = self.open_log()

@@ -1,0 +1,166 @@
+// 상태를 한곳에 들고, 바뀌면 화면들을 다시 그린다. 파일별 역할은 README.md에 있다.
+import * as api from "./api.js";
+import { $, commitText } from "./parts.js";
+import * as boardScreen from "./screens/board.js";
+import * as header from "./screens/header.js";
+import * as measureScreen from "./screens/measure.js";
+import * as runsScreen from "./screens/runs.js";
+import * as statusScreen from "./screens/status.js";
+
+const SCREENS = ["status", "board", "runs", "measure"];
+const app = {
+  state: null,    // 프로그램이 어떤가. 자주 읽는다
+  board: null,    // 무엇이 깔려 있나. 약 1.5초 걸려서 필요할 때만 읽는다
+  offline: null,  // 상태를 읽지 못한 이유 { title, detail }
+  busy: false,    // 배포처럼 오래 걸리는 일을 하는 중
+};
+
+// --- 그리기 ---
+
+function draw() {
+  const { state, offline, busy } = app;
+  header.draw(app);
+  if (state && !offline) {
+    statusScreen.draw(state, busy);
+    boardScreen.drawMode(state, busy);
+    runsScreen.draw(state);
+    measureScreen.draw(state, busy);
+  }
+  if (offline) {
+    $("trouble-title").textContent = offline.title;
+    $("trouble-title").className = "bad";
+    $("trouble-detail").textContent = offline.detail;
+  }
+  showScreen();
+}
+
+/** 주소의 # 뒤가 지금 화면이다. 창 제목은 바꾸지 않는다. web.py가 제목으로 열린 창을 찾는다. */
+function showScreen() {
+  const wanted = location.hash.slice(1), current = SCREENS.includes(wanted) ? wanted : "status";
+  const blocked = Boolean(app.offline) || !app.state;
+  $("trouble").hidden = !blocked;
+  for (const id of SCREENS) $(id).hidden = blocked || id !== current;
+  for (const link of document.querySelectorAll("nav a")) {
+    if (link.hash === "#" + current) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+}
+
+function drawJob(job) {
+  $("job").hidden = !job.running && job.ok === null;
+  $("job").className = job.running ? "" : job.ok ? "ok" : "bad";
+  $("job").textContent = job.running ? job.steps.join("\n") + " …" : job.message;
+}
+
+// --- 읽기 ---
+
+async function refresh() {
+  const wasOffline = app.offline;
+  try {
+    app.state = await api.loadState();
+    app.offline = null;
+  } catch (error) {
+    // 예전 상태를 지금 상태처럼 보여 주지 않는다
+    app.offline = error instanceof api.AppClosed
+      ? { title: "이 화면의 프로그램이 꺼졌습니다", detail: "이 창을 닫고 Jetson Ops를 다시 열어 주세요." }
+      : { title: "보드 상태를 알 수 없습니다", detail: error.message };
+  }
+  draw();
+  if (wasOffline && !app.offline) refreshBoard();
+}
+
+let checking = false, checkAgain = false;
+async function refreshBoard() {
+  if (checking) {
+    checkAgain = true;  // 지금 읽는 값은 이미 옛것일 수 있다. 끝나면 한 번 더 읽는다
+    return;
+  }
+  checking = true;
+  boardScreen.drawChecking(true);
+  do {
+    checkAgain = false;
+    try {
+      app.board = await api.loadBoard();
+      boardScreen.drawReport(app.board);
+    } catch (error) {
+      app.board = null;
+      boardScreen.drawFailure(error.message);
+    }
+  } while (checkAgain);
+  checking = false;
+  boardScreen.drawChecking(false);
+  header.draw(app);
+}
+
+// --- 하기 ---
+
+/** 진행 중인 일이 끝날 때까지 따라가며 보여 준다. */
+async function follow() {
+  app.busy = true;
+  draw();
+  try {
+    let job;
+    while (drawJob(job = await api.loadJob()), job.running) await new Promise(resolve => setTimeout(resolve, 500));
+  } catch {
+    // web.py가 꺼졌다. 아래 refresh가 알린다
+  }
+  app.busy = false;
+  await refresh();
+}
+
+async function start(request) {
+  app.busy = true;
+  draw();
+  try {
+    await request();
+  } catch (error) {
+    if (error.status !== 409) {  // 409는 다른 일이 이미 진행 중이라는 뜻이다. 그 일을 따라간다
+      app.busy = false;
+      if (error.message) drawJob({ running: false, ok: false, message: error.message });
+      return refresh();
+    }
+  }
+  await follow();
+}
+
+function act(action) {
+  const question = {
+    rollback: () => `${commitText(app.state.rollback_to)}\n\n이 버전으로 되돌릴까요?`,
+    stop: () => "보드에서 도는 프로그램을 멈출까요?",
+  }[action];
+  if (!question || confirm(question())) start(() => api.startAction(action));
+}
+
+async function changeMode(mode, password) {
+  await start(() => api.startModeChange(mode, password));
+  refreshBoard();  // 팀 기준과 비교도 새 모드로
+}
+
+// --- 시작 ---
+
+statusScreen.listen(act);
+boardScreen.listen({ onMode: changeMode, onRecheck: refreshBoard });
+measureScreen.listen(() => api.openLab().catch(refresh));
+addEventListener("hashchange", () => {
+  if (!app.busy) $("job").hidden = true;  // 끝난 일의 결과를 다른 화면까지 끌고 가지 않는다
+  showScreen();
+  scrollTo(0, 0);
+});
+addEventListener("beforeunload", event => { if (app.busy && app.state) event.preventDefault(); });  // 작업 중에 닫으면 한 번 묻는다
+document.addEventListener("visibilitychange", () => {
+  if (!app.busy && !document.hidden) {
+    refresh();
+    refreshBoard();
+  }
+});
+
+app.connection = api.stayConnected();  // 들고 있지 않으면 브라우저가 치울 수 있고, 그러면 web.py가 꺼진다
+follow();  // 새로 고쳐도 진행 중인 작업을 이어서 보여 준다
+refreshBoard();
+(async function poll() {
+  for (;;) {
+    // 물어볼 때마다 보드의 CPU를 쓴다. 정상일 때는 덜 자주 묻는다
+    await new Promise(resolve => setTimeout(resolve, app.state?.level === "ok" && !app.offline ? 15000 : 5000));
+    if (!app.busy && !document.hidden) await refresh();
+  }
+})();

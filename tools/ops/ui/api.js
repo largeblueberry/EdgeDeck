@@ -1,0 +1,30 @@
+// 노트북에서 도는 web.py와 주고받는다. 보드와 직접 통신하지 않는다.
+
+/** web.py가 꺼져서 답이 없을 때. 보드에 연결하지 못한 것과 구분한다. */
+export class AppClosed extends Error {}
+
+async function call(path, options) {
+  let response;
+  try {
+    response = await fetch(path, options);
+  } catch {
+    throw new AppClosed();
+  }
+  const body = await response.json();
+  if (!response.ok) throw Object.assign(new Error(body.error), { status: response.status });
+  return body;
+}
+
+// X-Ops는 다른 웹사이트가 몰래 보낸 요청이 아니라는 표시다
+const post = (path, body) => call(path, { method: "POST", headers: { "X-Ops": "1" }, body: body && JSON.stringify(body) });
+
+export const loadState = () => call("/api/state");
+export const loadBoard = () => call("/api/board");
+export const loadJob = () => call("/api/job");
+export const startAction = action => post("/api/do/" + action);
+export const startModeChange = (mode, password) => post("/api/mode", { mode, password });
+export const openLab = () => post("/api/open-lab");
+export const logAddress = run => "/api/log/" + run;
+
+/** 이 연결이 끊기면 web.py는 화면이 닫힌 것으로 알고 꺼진다. */
+export const stayConnected = () => new EventSource("/api/open");

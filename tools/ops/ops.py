@@ -13,6 +13,7 @@
 import argparse
 import functools
 import json
+import re
 import subprocess
 import sys
 from datetime import datetime
@@ -21,12 +22,13 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO / "tools/bench_app"))  # 주소 저장을 실험 앱과 같이 쓴다
 
-from board import NO_WINDOW, SSH_OPTIONS, BoardError, load_address, save_address
-from explain import explain_reason, explain_speed, explain_state
+from board import NO_WINDOW, POWER_MODES, SSH_OPTIONS, BoardError, change_power_mode, load_address, save_address
+from explain import explain_reason, explain_run, explain_state
 
 BOARD_SIDE = Path(__file__).with_name("board_side.py")
 BOARD_CHECK = REPO / "tools/board_check/board_check.py"
 DEPLOYED = "robot"  # 이 폴더만 보드로 간다
+SSH_TRIES = 3
 
 # board_check 항목 중 배포를 막는 것. 나머지는 알리기만 한다
 BLOCKING = ("L4T 버전", "TensorRT (Python)", "CUDA 라이브러리", "저장 공간")
@@ -51,20 +53,37 @@ def describe(commit):
     return {"commit": commit, "subject": subject, "author": author, "date": date}
 
 
+@functools.lru_cache(maxsize=None)
+def changes(old, new):
+    """보드로 가는 폴더만 비교한다. (내용이 같은지, 새로 들어가는 커밋, 빠지는 커밋)"""
+    def subjects(range_):
+        return [f"{line[:7]} {line[8:]}" for line in git("log", "--format=%h %s", "--abbrev=7", range_, "--", DEPLOYED).splitlines()]
+    try:
+        same = git("rev-parse", f"{old}:{DEPLOYED}") == git("rev-parse", f"{new}:{DEPLOYED}")
+        return {"same": same, "added": subjects(f"{old}..{new}"), "removed": subjects(f"{new}..{old}")}
+    except BoardError:  # 다른 사람이 배포한, 이 노트북에 없는 커밋
+        return {"same": False, "added": None, "removed": None}
+
+
 def latest():
     """배포할 커밋과, 커밋하지 않아서 배포를 막는 파일."""
     uncommitted = git("-c", "core.quotePath=false", "status", "--porcelain", "--", DEPLOYED).splitlines()
-    return {**describe(git("rev-parse", "--short=10", "HEAD")), "uncommitted": [line.split(maxsplit=1)[1] for line in uncommitted]}
+    return {**describe(git("rev-parse", "--short=10", "HEAD")), "branch": git("rev-parse", "--abbrev-ref", "HEAD"),
+            "uncommitted": [line.split(maxsplit=1)[1] for line in uncommitted]}
 
 
 # --- 보드 ---
 
 def ssh(address, command, stdin, timeout):
-    try:
-        result = subprocess.run(["ssh", *SSH_OPTIONS, address, command], input=stdin, capture_output=True,
-                                timeout=timeout, creationflags=NO_WINDOW)
-    except subprocess.TimeoutExpired:
-        raise BoardError("보드가 응답하지 않습니다.") from None
+    for _ in range(SSH_TRIES):
+        try:
+            result = subprocess.run(["ssh", *SSH_OPTIONS, address, command], input=stdin, capture_output=True,
+                                    timeout=timeout, creationflags=NO_WINDOW)
+        except subprocess.TimeoutExpired:
+            raise BoardError("보드가 응답하지 않습니다.") from None
+        # 노트북이 연결할 포트를 열지 못한 경우다. 보드에 닿기 전이라 다시 해도 같은 일을 두 번 하지 않는다
+        if not (result.returncode == 255 and b"Bad address" in result.stderr):
+            break
     if result.returncode == 255:
         raise BoardError("보드에 연결할 수 없습니다. 전원과 네트워크를 확인하세요.")
     return result
@@ -84,18 +103,46 @@ def on_board(address, *arguments, script=BOARD_SIDE, timeout=90):
 
 def read_state(address):
     """화면 한 장에 필요한 것을 모두 모은다."""
-    status = on_board(address, "status", timeout=20)
-    level, title, detail, action = explain_state(status)
-    for entry in status["history"]:
+    status = on_board(address, "status", timeout=30)
+    runs, history, current = status["runs"], status["history"], status["current"]
+    for index, run in enumerate(runs):
+        run["about"] = describe(run["release"]) if run["release"] else None
+        run["live"] = status["running"] and index == 0
+        if not run["live"]:
+            run["ended"] = explain_run(run, history)
+    for entry in history:
         entry["about"] = describe(entry["commit"]) if entry["commit"] else None
         if not entry["ok"]:
             entry["meaning"], entry["todo"] = explain_reason(entry["reason"])
+    target = latest()
+    back = status["rollback_to"]
+    # 되돌아갈 버전이 전에 왜 끝났는지. 고장으로 끝난 버전이면 화면이 미리 알린다
+    warning = next((run["ended"]["title"] for run in runs
+                    if not run["live"] and run["release"] == back and run["ended"]["level"] == "bad"), None)
     return {
-        "level": level, "title": title, "detail": detail, "action": action, "speed": explain_speed(status["run"]),
-        "current": describe(status["current"]) if status["current"] else None,
-        "rollback_to": describe(status["rollback_to"]) if status["rollback_to"] else None,
-        "latest": latest(), "running": status["running"], "run": status["run"], "history": status["history"][::-1],
+        **explain_state(status), "running": status["running"], "power_mode": status["power_mode"], "current": describe(current) if current else None,
+        "rollback_to": {**describe(back), "warning": warning} if back else None,
+        "latest": target, "changes": changes(current, target["commit"]) if current else None,
+        "runs": runs, "history": history[::-1],
     }
+
+
+def read_board(address):
+    """보드에 무엇이 깔려 있고 팀 기준과 같은지. 약 1.5초 걸려서 화면이 필요할 때만 부른다."""
+    report = on_board(address, "--json", script=BOARD_CHECK, timeout=60)
+    for item in report["checks"]:
+        item["blocks_deploy"] = item["name"] in BLOCKING
+    return report
+
+
+def read_log(address, run):
+    """실행 하나의 기록 전체를 gzip으로 받는다."""
+    if not re.fullmatch(r"[0-9a-f-]+", run):
+        raise BoardError("없는 실행 번호입니다.")
+    result = ssh(address, f"gzip -c ~/robot/logs/{run}/infer.jsonl", None, timeout=120)
+    if result.returncode != 0:
+        raise BoardError("기록을 찾을 수 없습니다. 오래돼서 지워졌을 수 있습니다.")
+    return result.stdout
 
 
 def deploy(address, say):
@@ -137,26 +184,49 @@ def act(address, action, say):
     return on_board(address, action)
 
 
+def change_mode(address, mode, password, say):
+    """전원 모드를 바꾸고, 돌던 프로그램은 새 모드로 다시 시작한다. 비밀번호는 저장하지도 기록하지도 않는다."""
+    if mode not in POWER_MODES:
+        raise BoardError("바꿀 수 없는 전원 모드입니다.")
+    say(f"전원 모드를 {mode}로 바꾸는 중")
+    change_power_mode(address, mode, password)
+    say("프로그램이 돌고 있었으면 다시 시작하는 중")
+    try:
+        return on_board(address, "mode", mode)
+    except BoardError as error:
+        raise BoardError(f"전원 모드는 {mode}로 바꿨지만 프로그램을 다시 시작하지 못했습니다. "
+                         f"상태 화면에서 멈췄다가 다시 시작하세요.\n{error}") from None
+
+
 def summarize(entry):
     """결과 기록을 한 문단으로 바꾼다."""
     commit = (entry["commit"] or "")[:7]
+    if entry["action"] == "mode" and entry["ok"]:
+        return f"전원 모드를 {entry['mode']}로 바꿨습니다. " + (
+            "프로그램도 다시 시작했습니다." if commit else "프로그램은 멈춰 있던 그대로입니다.")
     if entry["ok"]:
         return {"deploy": f"{commit} 배포를 마쳤습니다.", "rollback": f"{commit} 버전으로 되돌렸습니다.",
                 "start": f"{commit} 버전을 다시 시작했습니다.", "stop": "멈췄습니다."}[entry["action"]]
     meaning, todo = explain_reason(entry["reason"])
     after = f"이전 버전 {entry['restored'][:7]}(으)로 돌아왔습니다." if entry["restored"] else "프로그램은 멈춰 있습니다."
-    return f"{commit} 버전이 정상으로 켜지지 않았습니다. {after}\n{meaning} {todo}\n원문: {entry['reason']}"
+    changed = f"전원 모드는 {entry['mode']}로 바꿨습니다. " if entry["action"] == "mode" else ""
+    return f"{changed}{commit} 버전이 정상으로 켜지지 않았습니다. {after}\n{meaning} {todo}\n원문: {entry['reason']}"
 
 
 def print_state(state):
     print(state["title"])
-    for text in (state["detail"], state["action"] and "할 일: " + state["action"], state["running"] and state["speed"]):
+    for text in (state["detail"], state["action"] and "할 일: " + state["action"]):
         if text:
             print("  " + text)
+    for check in state["health"]:
+        print(f"  {'·' if check['ok'] is None else '✔' if check['ok'] else '✘'} {check['name']}: {check['value']}  {check['meaning']}")
     for label, about in (("지금 버전", state["current"]), ("되돌아갈 버전", state["rollback_to"]), ("최신 커밋", state["latest"])):
         print(f"  {label}: " + (f"{about['commit'][:7]} {about['subject']}" if about else "없음"))
-    for entry in state["history"][:5]:
-        print(f"  {datetime.fromtimestamp(entry['ts']):%m-%d %H:%M}  {summarize(entry).splitlines()[0]}")
+    print("지난 실행")
+    for run in state["runs"]:
+        ended = run.get("ended")
+        text = "지금 돌고 있음" if run["live"] else ended["title"] + ("" if ended["certain"] else " (짐작)")
+        print(f"  {datetime.fromtimestamp(run['started_ts']):%m-%d %H:%M}  {(run['release'] or '?')[:7]}  {run['seconds']:.0f}초  {text}")
 
 
 def main():

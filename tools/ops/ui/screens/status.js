@@ -1,0 +1,59 @@
+// 상태: 지금 잘 도나. 멈추기, 배포, 되돌리기.
+import { $, commitText, line, sign } from "../parts.js";
+
+export function listen(onAction) {
+  for (const id of ["deploy", "rollback"]) $(id).addEventListener("click", () => onAction(id));
+  $("power").addEventListener("click", () => onAction($("power").dataset.action));
+}
+
+export function draw(state, busy) {
+  $("title").textContent = state.title;
+  $("title").className = state.level === "idle" ? "" : state.level;
+  $("detail").textContent = state.detail;
+  $("action").textContent = state.action && "할 일: " + state.action;
+  $("health").replaceChildren(...state.health.map(healthRow));
+  $("health-panel").hidden = !state.health.length;
+
+  const { latest, changes, current, rollback_to: back, running } = state;
+  const same = changes?.same, blocked = latest.uncommitted.length > 0;
+  $("power-about").textContent = current ? commitText(current) : "배포한 버전이 없습니다.";
+  $("power").textContent = running ? "멈추기" : "시작";
+  $("power").dataset.action = running ? "stop" : "start";
+  $("power").disabled = busy || !current;
+  $("deploy-about").textContent = deployText(latest, changes);
+  $("deploy").disabled = busy || blocked || same;
+  $("deploy").className = blocked || same ? "" : "main";
+  $("rollback-about").textContent = rollbackText(back);
+  $("rollback").disabled = busy || !back;
+}
+
+function healthRow(check) {
+  const li = document.createElement("li");
+  const long = check.name.length > 6;  // "이전 버전(57b5c7e)과 비교"는 이름 칸에 들어가지 않는다
+  li.append(sign(check.ok), line(check.name, long ? "wide" : ""),
+    line(check.value, (check.ok === false ? "bad " : "") + (long ? "wide" : "")));
+  if (check.meter !== null) {
+    const meter = document.createElement("div"), used = document.createElement("div");  // 값은 바로 위 글자에 있다
+    meter.className = "meter rest";
+    used.style.width = `${check.meter * 100}%`;
+    meter.append(used);
+    li.append(meter);
+  }
+  if (check.meaning) li.append(line(check.meaning, "small dim " + (long ? "wide" : "rest")));
+  return li;
+}
+
+function deployText(latest, changes) {
+  if (latest.uncommitted.length) return `커밋하지 않은 파일이 있어 배포할 수 없습니다: ${latest.uncommitted.join(", ")}`;
+  if (changes?.same) return "보드로 갈 내용이 지금 버전과 같습니다.";
+  const lines = [`${latest.branch} 브랜치의 ${commitText(latest)}`];
+  if (changes?.added === null) lines.push("지금 보드의 버전은 이 노트북에 없는 커밋입니다. 배포하면 다른 사람의 변경이 빠질 수 있습니다.");
+  if (changes?.added?.length) lines.push("새로 들어감: " + changes.added.join(", "));
+  if (changes?.removed?.length) lines.push("주의. 빠지는 변경: " + changes.removed.join(", "));
+  return lines.join("\n");
+}
+
+function rollbackText(back) {
+  if (!back) return "되돌아갈 이전 버전이 없습니다.";
+  return commitText(back) + (back.warning ? `\n주의. 이 버전도 전에 문제가 있었습니다: ${back.warning}` : "");
+}

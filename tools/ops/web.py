@@ -14,15 +14,16 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from ops import NO_WINDOW, REPO, BoardError, act, read_state, summarize
+from ops import NO_WINDOW, REPO, BoardError, act, change_mode, read_board, read_log, read_state, summarize
 
-PAGE = Path(__file__).with_name("index.html")
+UI = Path(__file__).with_name("ui")
 ICON = Path(__file__).with_name("jetson-ops.ico")
 LAB = REPO / "tools/bench_app/app.py"  # 측정 화면을 여기로 옮기기 전까지 버튼으로 연다
 NAME = "jetson-ops"
-TITLE = "Jetson Ops"  # index.html의 제목과 같아야 열린 창을 찾는다
+TITLE = "Jetson Ops"  # ui/index.html의 제목과 같아야 열린 창을 찾는다
 FIRST_OPEN_SECONDS = 60  # 처음 화면이 열릴 때까지 기다리는 시간
 CLOSE_SECONDS = 5  # 새로 고침도 잠깐 끊긴다. 이만큼 기다려 보고 끈다
+CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 ACTIONS = ("deploy", "rollback", "start", "stop")
 
 
@@ -59,8 +60,7 @@ class OpenPages:
 class Job:
     """한 번에 하나만 돌린다. 화면은 진행 상황을 물어보기만 한다."""
 
-    def __init__(self, address):
-        self._address = address
+    def __init__(self):
         self._lock = threading.Lock()
         self._state = {"running": False, "steps": [], "ok": None, "message": ""}
 
@@ -68,21 +68,22 @@ class Job:
         with self._lock:
             return {**self._state, "steps": list(self._state["steps"])}
 
-    def start(self, action):
+    def start(self, work):
+        """work(say)를 따로 돌린다. say(문장)로 진행을 알리고 결과 기록을 돌려주는 함수다."""
         with self._lock:
             if self._state["running"]:
                 return False
             self._state = {"running": True, "steps": [], "ok": None, "message": ""}
-        threading.Thread(target=self._run, args=(action,), daemon=True).start()
+        threading.Thread(target=self._run, args=(work,), daemon=True).start()
         return True
 
     def _say(self, text):
         with self._lock:
             self._state["steps"].append(text)
 
-    def _run(self, action):
+    def _run(self, work):
         try:
-            entry = act(self._address, action, self._say)
+            entry = work(self._say)
             ok, message = entry["ok"], summarize(entry)
         except BoardError as error:
             ok, message = False, str(error)
@@ -93,14 +94,18 @@ class Job:
 
 
 def make_handler(address, port, job, pages):
+    # 시작할 때 있는 파일만 내준다. 주소를 경로로 쓰지 않아서 ui 폴더 밖은 열 수 없다
+    files = {"/" + file.relative_to(UI).as_posix(): file for file in UI.rglob("*") if file.suffix in CONTENT_TYPES}
+    files["/"] = files["/index.html"]
     allowed_hosts = (f"127.0.0.1:{port}", f"localhost:{port}")
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.headers.get("Host") not in allowed_hosts:
                 self.reply(403, {"error": "허용하지 않은 주소"})
-            elif self.path == "/":
-                self.reply(200, PAGE.read_bytes(), "text/html; charset=utf-8")
+            elif self.path in files:
+                file = files[self.path]
+                self.reply(200, file.read_bytes(), CONTENT_TYPES[file.suffix])
             elif self.path == "/icon.ico":
                 self.reply(200, ICON.read_bytes(), "image/x-icon")
             elif self.path == "/api/name":
@@ -109,11 +114,17 @@ def make_handler(address, port, job, pages):
                 self.stay_connected()
             elif self.path == "/api/job":
                 self.reply(200, job.read())
-            elif self.path == "/api/state":
+            elif self.path in ("/api/state", "/api/board"):
                 try:
-                    self.reply(200, read_state(address))
+                    self.reply(200, (read_state if self.path == "/api/state" else read_board)(address))
                 except BoardError as error:
                     self.reply(502, {"error": str(error)})
+            elif self.path.startswith("/api/log/"):
+                run = self.path.removeprefix("/api/log/")
+                try:
+                    self.reply(200, read_log(address, run), "application/gzip", f"{run}.jsonl.gz")
+                except BoardError as error:
+                    self.reply(404, {"error": str(error)})
             else:
                 self.reply(404, {"error": "없는 주소"})
 
@@ -125,9 +136,19 @@ def make_handler(address, port, job, pages):
                 subprocess.Popen([sys.executable, str(LAB)], cwd=LAB.parent, creationflags=NO_WINDOW)
                 return self.reply(202, {"error": ""})
             action = self.path.removeprefix("/api/do/")
-            if action not in ACTIONS:
+            if self.path == "/api/mode":
+                try:
+                    length = min(int(self.headers.get("Content-Length", 0)), 4096)
+                    wanted = json.loads(self.rfile.read(length))
+                    mode, password = str(wanted["mode"]), str(wanted["password"])
+                except (ValueError, KeyError, TypeError):
+                    return self.reply(400, {"error": "잘못된 요청"})
+                work = lambda say: change_mode(address, mode, password, say)
+            elif action in ACTIONS:
+                work = lambda say: act(address, action, say)
+            else:
                 return self.reply(404, {"error": "없는 동작"})
-            started = job.start(action)
+            started = job.start(work)
             self.reply(202 if started else 409, {"error": "" if started else "다른 작업이 진행 중입니다."})
 
         def stay_connected(self):
@@ -144,13 +165,15 @@ def make_handler(address, port, job, pages):
                 except OSError:
                     pass
 
-        def reply(self, status, body, content_type="application/json; charset=utf-8"):
+        def reply(self, status, body, content_type="application/json; charset=utf-8", download=None):
             if not isinstance(body, bytes):
                 body = json.dumps(body, ensure_ascii=False).encode()
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            if download:
+                self.send_header("Content-Disposition", f'attachment; filename="{download}"')
             self.end_headers()
             self.wfile.write(body)
 
@@ -200,7 +223,7 @@ def serve(address, port, show=open_window):
         if not bring_to_front():
             show(url)
         return
-    job, pages = Job(address), OpenPages()
+    job, pages = Job(), OpenPages()
     try:
         server = Server(("127.0.0.1", port), make_handler(address, port, job, pages))
     except OSError as error:

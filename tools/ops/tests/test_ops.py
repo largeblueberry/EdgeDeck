@@ -2,24 +2,30 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import ops
 from board_side import good_versions, judge, parse_lines
-from explain import explain_reason, explain_speed, explain_state
+from explain import explain_health, explain_reason, explain_run, explain_state
+
+A, B = "aaaaaaaaaa", "bbbbbbbbbb"
 
 
-def entry(action, commit, before=None, ok=True, reason=None, restored=None):
-    return {"action": action, "commit": commit, "before": before, "ok": ok, "reason": reason, "restored": restored}
+def entry(action, commit, before=None, ok=True, reason=None, restored=None, ts=1000.0):
+    return {"action": action, "commit": commit, "before": before, "ok": ok, "reason": reason, "restored": restored, "ts": ts}
 
 
 def run(**changes):
-    return {"fps": 30, "samples": 1000, "mean_ms": 16.3, "p99_ms": 16.6, "skipped": 0, "silent_seconds": 0.5, "same_boot": True,
-            "last_event": "frame", "reason": None, **changes}
+    return {"release": A, "fps": 30, "power_mode": "25W", "samples": 1000, "window_seconds": 45, "fps_actual": 30.0,
+            "recent_skipped": 0, "mean_ms": 16.3, "p99_ms": 16.6, "temp_c": 45.0, "mem_free_mb": 4000, "gpu_mhz": 306, "silent_seconds": 0.5,
+            "same_boot": True, "boot_ended_cleanly": None, "last_event": "frame", "last_ts": 1000.0, "reason": None,
+            "system_lines": [], **changes}
 
 
 def status(**changes):
-    return {"current": "a", "running": True, "running_seconds": 60, "result": "success", "run": run(), "history": [entry("deploy", "a")], **changes}
+    return {"current": A, "running": True, "running_seconds": 60, "runs": [run()], "history": [entry("deploy", A, ts=0)], **changes}
 
 
 class GoodVersionsTest(unittest.TestCase):
@@ -29,6 +35,10 @@ class GoodVersionsTest(unittest.TestCase):
 
     def test_rollback_drops_the_version_left_behind(self):
         history = [entry("deploy", "a"), entry("deploy", "b", "a"), entry("deploy", "c", "b"), entry("rollback", "b", "c")]
+        self.assertEqual(good_versions(history), ["a", "b"])
+
+    def test_mode_change_is_not_a_version(self):
+        history = [entry("deploy", "a"), entry("deploy", "b", "a"), entry("mode", None), entry("mode", "b", "b")]
         self.assertEqual(good_versions(history), ["a", "b"])
 
     def test_stop_and_start_change_nothing(self):
@@ -57,41 +67,139 @@ class JudgeTest(unittest.TestCase):
         self.assertEqual(parse_lines('{"event": "alive"}\n{"eve'), [{"event": "alive"}])
 
 
-class ExplainTest(unittest.TestCase):
+# 실제 보드의 시스템 로그에서 본 문장이다
+OOM = ["robot-infer.service: A process of this unit has been killed by the OOM killer.",
+       "robot-infer.service: Main process exited, code=killed, status=9/KILL"]
+KILLED = ["robot-infer.service: Main process exited, code=killed, status=9/KILL", "robot-infer.service: Failed with result 'signal'."]
+
+
+class WhyItEndedTest(unittest.TestCase):
+    def why(self, *history, **changes):
+        return explain_run(run(**changes), history)
+
+    def test_every_cause_has_its_own_title(self):
+        stopped = {"last_event": "stop", "reason": "SIGTERM"}
+        titles = [result["title"] for result in (
+            self.why(last_event="error", reason="CUDA 오류 2"),
+            self.why(entry("stop", A, A, ts=1001), **stopped),
+            self.why(entry("start", A, A, ts=1004), **stopped),
+            self.why(entry("deploy", B, A, ts=1005), **stopped),
+            self.why(entry("rollback", B, A, ts=1005), **stopped),
+            self.why(entry("mode", A, A, ts=1004), **stopped),
+            self.why(entry("deploy", A, B, ok=False, reason="정상 신호 없음", ts=1005), **stopped),
+            self.why(**stopped),
+            self.why(same_boot=False, boot_ended_cleanly=True, **stopped),
+            self.why(system_lines=OOM),
+            self.why(system_lines=KILLED),
+            self.why(system_lines=["robot-infer.service: Main process exited, code=dumped, status=11/SEGV"]),
+            self.why(system_lines=["robot-infer.service: State 'stop-sigterm' timed out. Killing.", *KILLED]),
+            self.why(same_boot=False, boot_ended_cleanly=False),
+            self.why(),
+        )]
+        self.assertEqual(len(set(titles)), len(titles), titles)
+
+    def test_out_of_memory_is_not_reported_as_a_plain_kill(self):
+        self.assertIn("메모리", self.why(system_lines=OOM)["title"])
+
+    def test_guess_is_marked(self):
+        self.assertFalse(self.why()["certain"])
+        self.assertFalse(self.why(same_boot=False, boot_ended_cleanly=False)["certain"])
+        self.assertTrue(self.why(system_lines=OOM)["certain"])
+
+    def test_old_or_unrelated_action_is_not_blamed(self):
+        for other in (entry("stop", A, A, ts=900), entry("stop", A, A, ts=5000), entry("deploy", "c", B, ts=1005)):
+            self.assertIn("이 앱이 아닌", self.why(other, last_event="stop", reason="SIGTERM")["title"])
+
+
+class HealthTest(unittest.TestCase):
+    def failed(self, *older, **changes):
+        return [check["name"] for check in explain_health(run(**changes), older) if check["ok"] is False]
+
+    def test_each_problem_is_found(self):
+        self.assertEqual(self.failed(), [])
+        self.assertEqual(self.failed(recent_skipped=3), ["속도"])
+        self.assertEqual(self.failed(p99_ms=40), ["여유"])
+        self.assertEqual(self.failed(temp_c=95), ["온도"])
+        self.assertEqual(self.failed(mem_free_mb=200), ["메모리"])
+        self.assertEqual(self.failed(run(release=B, mean_ms=12.0)), ["이전 버전(bbbbbbb)과 비교"])
+
+    def test_small_difference_is_not_slower(self):
+        self.assertEqual(self.failed(run(release=B, mean_ms=15.5)), [])
+
+    def test_few_samples_are_not_judged(self):
+        checks = explain_health(run(samples=60, p99_ms=40), [run(release=B, mean_ms=1.0)])
+        self.assertIsNone(checks[0]["ok"])
+        self.assertTrue(all(check["ok"] is not False for check in checks))
+
+    def test_older_log_without_board_state(self):
+        self.assertEqual(self.failed(temp_c=None, mem_free_mb=None), [])
+
+    def comparison(self, *older, **changes):
+        return explain_health(run(**changes), older)[-1]
+
+    def test_disturbed_run_does_not_hide_a_slowdown(self):
+        """실제로 있었던 일: 이전 버전의 마지막 실행이 방해를 받아 18.8ms였고, 느려진 새 버전을 빨라졌다고 했다."""
+        older = [run(release=B, mean_ms=18.8), run(release=B, mean_ms=11.1)]
+        self.assertIs(self.comparison(*older, mean_ms=16.2)["ok"], False)
+
+    def test_different_condition_is_not_compared(self):
+        for changes in ({"power_mode": "MAXN_SUPER"}, {"fps": 60}, {"gpu_mhz": 408}, {"gpu_mhz": None}, {"samples": 100}):
+            self.assertIsNone(self.comparison(run(release=B, **changes))["ok"], changes)
+
+    def test_compares_with_the_version_right_before(self):
+        self.assertIn("ccccccc", self.comparison(run(), run(release="cccccccccc"), run(release=B))["name"])
+
+
+class StateTest(unittest.TestCase):
     def level(self, **changes):
-        return explain_state(status(**changes))[0]
+        return explain_state(status(**changes))["level"]
 
     def test_running(self):
         self.assertEqual(self.level(), "ok")
-        self.assertEqual(self.level(run=run(silent_seconds=10)), "bad")
-        self.assertEqual(self.level(run=None), "bad")
+        self.assertEqual(self.level(runs=[run(recent_skipped=5)]), "bad")
+        self.assertEqual(self.level(runs=[run(silent_seconds=10)]), "bad")
+        self.assertEqual(self.level(runs=[]), "bad")
 
     def test_just_started_is_not_a_failure(self):
-        self.assertEqual(self.level(run=None, running_seconds=1), "idle")
-        self.assertEqual(self.level(run=run(silent_seconds=600, last_event="stop"), running_seconds=1), "idle")
+        self.assertEqual(self.level(runs=[], running_seconds=1), "idle")
+        self.assertEqual(self.level(runs=[run(silent_seconds=1, last_event="stop")], running_seconds=1), "idle")
 
-    def test_each_way_of_not_running_has_its_own_title(self):
-        titles = [explain_state(status(running=False, **changes))[1] for changes in (
-            {"run": run(same_boot=False)},
-            {"run": run(last_event="error", reason="CUDA 오류 2")},
-            {"run": run(last_event="stop", reason="SIGTERM")},
-            {"run": run()},
-            {"history": [entry("stop", "a")]},
-            {"history": [entry("start", "a", ok=False, reason="x")]},
-            {"history": [entry("deploy", "b", "a", ok=False, reason="x", restored="a")]},
+    def test_not_running_tells_why(self):
+        titles = [explain_state(status(running=False, **changes))["title"] for changes in (
+            {"runs": [run(system_lines=OOM)]},
+            {"runs": []},
+            {"history": [entry("start", A, ok=False, reason="x")]},
+            {"history": [entry("deploy", B, A, ok=False, reason="x", restored=A)]},
             {"current": None, "history": []},
-            {"current": None, "history": [entry("deploy", "a", ok=False, reason="x")]},
+            {"current": None, "history": [entry("deploy", A, ok=False, reason="x")]},
         )]
         self.assertEqual(len(set(titles)), len(titles), titles)
+
+    def test_mode_change_does_not_hide_a_failure(self):
+        failed = entry("start", A, ok=False, reason="CUDA 오류 2")
+        self.assertEqual(explain_state(status(running=False, history=[failed])),
+                         explain_state(status(running=False, history=[failed, entry("mode", None)])))
 
     def test_unknown_reason_is_not_guessed(self):
         self.assertIn("처음 보는", explain_reason("ZeroDivisionError: division by zero")[0])
 
-    def test_speed(self):
-        self.assertIn("17 ms가 남아", explain_speed(run()))
-        self.assertIn("모자라", explain_speed(run(p99_ms=40)))
-        self.assertIn("재는 중", explain_speed(run(samples=60)))
-        self.assertIsNone(explain_speed(None))
+
+class ChangeModeTest(unittest.TestCase):
+    """비밀번호가 틀리면 프로그램을 건드리지 않는다."""
+
+    def change(self, mode, error=None):
+        with patch.object(ops, "change_power_mode", side_effect=error) as change, \
+                patch.object(ops, "on_board", return_value=entry("mode", A)) as on_board:
+            try:
+                ops.change_mode("board", mode, "secret", lambda text: self.assertNotIn("secret", text))
+            except ops.BoardError:
+                pass
+        return change.called, on_board.called
+
+    def test_restart_only_after_the_mode_changed(self):
+        self.assertEqual(self.change("25W"), (True, True))
+        self.assertEqual(self.change("25W", ops.BoardError("비밀번호가 맞지 않습니다.")), (True, False))
+        self.assertEqual(self.change("2; reboot"), (False, False))
 
 
 if __name__ == "__main__":
