@@ -6,10 +6,12 @@ param(
   [Parameter(Mandatory = $true)][ValidatePattern('^[\w.-]+$')][string]$Model,
   [ValidateSet('fp16', 'fp32')][string]$Precision = 'fp16',
   [int]$Seconds = 30,
-  [ValidateRange(0, 1000)][int]$Fps = 0  # 0 = back to back (maximum speed). 30 = one inference every 1/30 s
+  [ValidateRange(0, 1000)][int]$Fps = 0,  # 0 = back to back (maximum speed). 30 = one inference every 1/30 s
+  [ValidateRange(0, 6)][int]$CpuLoad = 0  # CPU cores kept at 100% during the run. Needs -Fps
 )
+if ($CpuLoad -gt 0 -and $Fps -eq 0) { Write-Host '-CpuLoad needs -Fps'; exit 1 }
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
-$pace = if ($Fps -gt 0) { "--fps $Fps" } else { '' }
+$pace = if ($Fps -gt 0) { "--fps $Fps --cpu-load $CpuLoad" } else { '' }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 ssh $Board "mkdir -p ~/bench/models ~/board_check"
 if ($LASTEXITCODE -ne 0) { Write-Host "Cannot connect to $Board"; exit 1 }

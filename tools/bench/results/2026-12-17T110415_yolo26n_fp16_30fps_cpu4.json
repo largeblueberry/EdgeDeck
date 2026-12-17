@@ -1,0 +1,223 @@
+{
+  "measured_at": "2026-12-17T11:04:15+09:00",
+  "model": "yolo26n",
+  "precision": "fp16",
+  "seconds": 600,
+  "target_fps": 30.0,
+  "cpu_load_cores": 4,
+  "board": {
+    "ok": false,
+    "L4T 버전": "36.4.4",
+    "전원 모드": "25W",
+    "TensorRT (Python)": "10.3.0",
+    "OpenCV / numpy": "OpenCV 4.8.0 / numpy 1.21.5",
+    "trtexec": "/usr/src/tensorrt/bin/trtexec",
+    "CUDA 라이브러리": "/usr/local/cuda/lib64/libcudart.so",
+    "jtop": "active",
+    "시각 동기화": "동기화됨",
+    "저장 공간": "34.3 GB 남음"
+  },
+  "measured": {
+    "mean_ms": 16.038,
+    "median_ms": 16.028,
+    "p99_ms": 16.323,
+    "max_ms": 23.325,
+    "budget_pct": 48,
+    "skipped_frames": 0,
+    "overcurrent_events": 0,
+    "throughput_fps": 30.0,
+    "input": "1x3x640x640",
+    "power_w_mean": 5.51,
+    "power_w_idle": 3.05,
+    "temp_c_start": 43.562,
+    "temp_c_max": 48.718,
+    "ram_mb_max": 1074,
+    "ram_mb_idle": 805,
+    "gpu_pct": 45,
+    "cpu_pct": 69,
+    "gpu_mhz_mean": 306,
+    "samples": 1186,
+    "timeline": [
+      {
+        "from_s": 0,
+        "mean_ms": 16.04,
+        "p99_ms": 16.23,
+        "temp_c_max": 45.625,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.49,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 30,
+        "mean_ms": 16.04,
+        "p99_ms": 16.2,
+        "temp_c_max": 46.375,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.49,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 60,
+        "mean_ms": 16.04,
+        "p99_ms": 16.24,
+        "temp_c_max": 46.875,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.49,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 90,
+        "mean_ms": 16.05,
+        "p99_ms": 16.36,
+        "temp_c_max": 47.218,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.49,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 120,
+        "mean_ms": 16.04,
+        "p99_ms": 16.34,
+        "temp_c_max": 47.593,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.49,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 150,
+        "mean_ms": 16.04,
+        "p99_ms": 16.31,
+        "temp_c_max": 47.937,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.5,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 180,
+        "mean_ms": 16.04,
+        "p99_ms": 16.34,
+        "temp_c_max": 48.218,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.51,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 210,
+        "mean_ms": 16.04,
+        "p99_ms": 16.34,
+        "temp_c_max": 48.531,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.51,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 240,
+        "mean_ms": 16.05,
+        "p99_ms": 16.35,
+        "temp_c_max": 48.531,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.51,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 270,
+        "mean_ms": 16.04,
+        "p99_ms": 16.34,
+        "temp_c_max": 48.5,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.51,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 300,
+        "mean_ms": 16.04,
+        "p99_ms": 16.17,
+        "temp_c_max": 48.531,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.51,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 330,
+        "mean_ms": 16.04,
+        "p99_ms": 16.22,
+        "temp_c_max": 48.531,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.51,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 360,
+        "mean_ms": 16.04,
+        "p99_ms": 16.33,
+        "temp_c_max": 48.531,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.51,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 390,
+        "mean_ms": 16.02,
+        "p99_ms": 16.3,
+        "temp_c_max": 48.562,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.51,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 420,
+        "mean_ms": 16.04,
+        "p99_ms": 16.37,
+        "temp_c_max": 48.531,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.52,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 450,
+        "mean_ms": 16.04,
+        "p99_ms": 16.31,
+        "temp_c_max": 48.656,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.52,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 480,
+        "mean_ms": 16.03,
+        "p99_ms": 16.16,
+        "temp_c_max": 48.656,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.52,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 510,
+        "mean_ms": 16.03,
+        "p99_ms": 16.22,
+        "temp_c_max": 48.656,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.52,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 540,
+        "mean_ms": 16.03,
+        "p99_ms": 16.17,
+        "temp_c_max": 48.718,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.52,
+        "cpu_pct": 69
+      },
+      {
+        "from_s": 570,
+        "mean_ms": 16.04,
+        "p99_ms": 16.3,
+        "temp_c_max": 48.718,
+        "gpu_mhz_mean": 306,
+        "power_w_mean": 5.52,
+        "cpu_pct": 69
+      }
+    ]
+  }
+}
