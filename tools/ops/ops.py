@@ -78,6 +78,15 @@ def latest():
 
 # --- 보드 ---
 
+def explain_connection(error):
+    """처음 쓰는 사람은 전원보다 접속 준비에서 막힌다. 고칠 곳이 다르므로 나눠서 말한다."""
+    if "Host key verification failed" in error:
+        return "이 보드에 처음 접속합니다. 터미널에서 'ssh 계정@주소'로 한 번 접속해 yes라고 답한 뒤 다시 열어 주세요. 전에 쓰던 주소라면 보드가 바뀐 것일 수 있습니다."
+    if "Permission denied" in error:
+        return "보드가 이 노트북을 모릅니다. SSH 키를 등록해야 합니다. 방법은 tools/ops/README.md의 준비 3번에 있습니다."
+    return "보드에 연결할 수 없습니다. 보드의 전원, 같은 네트워크인지, 주소가 맞는지 확인하세요."
+
+
 def ssh(address, command, stdin, timeout):
     for _ in range(SSH_TRIES):
         try:
@@ -89,7 +98,7 @@ def ssh(address, command, stdin, timeout):
         if not (result.returncode == 255 and b"Bad address" in result.stderr):
             break
     if result.returncode == 255:
-        raise BoardError("보드에 연결할 수 없습니다. 전원과 네트워크를 확인하세요.")
+        raise BoardError(explain_connection(result.stderr.decode("utf-8", "replace")))
     return result
 
 
@@ -168,6 +177,14 @@ def read_run(address, run):
     return report
 
 
+def read_about(release):
+    """그 버전의 프로그램 설명. 지금 것을 쓰면 예전 실행을 잘못 설명한다."""
+    try:
+        return git("show", f"{release}:{DEPLOYED}/ABOUT.md") if release else None
+    except BoardError:  # 설명을 쓰기 전의 버전이거나 이 노트북에 없는 커밋
+        return None
+
+
 def prepare_question(address, run_id):
     """실행 하나를 AI에게 물어볼 글. 화면이 보여 준 뒤 사람이 복사하거나 터미널로 넘긴다."""
     state = read_state(address)
@@ -178,7 +195,8 @@ def prepare_question(address, run_id):
     run, report = runs[index], read_run(address, run_id)
     before = next((other["release"] for other in runs[index + 1:] if other["release"] not in (None, run["release"])), None)
     commits = changes(before, run["release"])["added"] if before and run["release"] else None
-    text = handoff.build(run, report, runs, state["history"], _board or read_board(address), commits)
+    text = handoff.build(run, report, runs, state["history"], _board or read_board(address), commits,
+                         read_about(run["release"]))
     return {"question": handoff.suggest_question(run, report), "text": text, "tools": handoff.installed_tools()}
 
 

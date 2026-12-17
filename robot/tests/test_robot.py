@@ -3,8 +3,11 @@ import json
 import os
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -25,9 +28,11 @@ class RobotTest(unittest.TestCase):
         folder = create_run(self.logs, self.clock, "abcd1234")
         log = EventLog(folder, "infer", self.clock, host="jetson", boot="abcd1234")
         self.addCleanup(log.close)
+        self.log = log
         return log, folder / "infer.jsonl"
 
     def read(self, path):
+        self.log.flush()  # 다른 스레드가 쓰므로 다 쓸 때까지 기다린다
         return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
 
     def run_for(self, log, seconds, infer_seconds, fps=10):
@@ -39,12 +44,35 @@ class RobotTest(unittest.TestCase):
             return infer_seconds * 1000
         return run(infer, log, self.clock, fps, lambda: "SIGTERM" if self.clock.mono() >= end else None)
 
-    def test_line_is_readable_before_close(self):
+    def test_start_is_on_disk_when_write_returns(self):
         log, path = self.open_log()
         log.write("start", release="abc")
-        record = self.read(path)[0]
+        record = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual((record["host"], record["boot"], record["node"], record["seq"]), ("jetson", "abcd1234", "infer", 0))
         self.assertEqual((record["mono"], record["ts"], record["event"]), (100.0, 1_700_000_000.0, "start"))
+
+    def test_slow_disk_does_not_hold_up_inference(self):
+        """실제로 있었던 일: 저장이 길어지는 동안 기록 한 줄을 쓰려던 추론 스레드가 함께 멈춰 장면을 놓쳤다."""
+        log, path = self.open_log()
+        saving, finish = threading.Event(), threading.Event()
+        with mock.patch("event_log.os.fsync", lambda _: (saving.set(), finish.wait(5))):
+            log.write("alive")
+            self.assertTrue(saving.wait(5))
+            before = time.monotonic()
+            for _ in range(100):
+                log.write("frame")
+            self.assertLess(time.monotonic() - before, 1)
+            finish.set()
+            log.flush()
+        self.assertEqual([r["seq"] for r in self.read(path)], list(range(101)))
+
+    def test_full_disk_stops_the_program(self):
+        log, _ = self.open_log()
+        with mock.patch("event_log.os.fsync", side_effect=OSError(28, "No space left on device")):
+            with self.assertRaises(OSError):
+                log.write("start")
+        with self.assertRaises(OSError):
+            log.write("frame")
 
     def test_seq_has_no_gap(self):
         log, path = self.open_log()

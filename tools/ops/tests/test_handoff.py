@@ -19,9 +19,9 @@ def run(**changes):
 
 
 class HandoffTest(unittest.TestCase):
-    def text(self, report=None, **changes):
+    def text(self, report=None, program=None, **changes):
         one = run(**changes)
-        return build(one, report, [one], [], BOARD, None)
+        return build(one, report, [one], [], BOARD, None, program)
 
     def test_account_and_board_name_are_not_sent(self):
         text = self.text()
@@ -38,6 +38,10 @@ class HandoffTest(unittest.TestCase):
 
     def test_run_that_ended_before_inference(self):
         self.assertIn("오류로 멈췄습니다", self.text(None))
+
+    def test_program_is_described_by_its_own_version(self):
+        self.assertIn("- 지도를 만드는 프로그램", self.text(program="- 지도를 만드는 프로그램"))
+        self.assertIn("이 버전에는 프로그램 설명이 없습니다", self.text())
 
     def test_question_fits_what_happened(self):
         missed = analyze(record(missed=lambda t: 2 if t == 100 else 0))

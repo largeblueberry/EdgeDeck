@@ -37,25 +37,40 @@ def clock_time(ts):
     return f"{datetime.fromtimestamp(ts):%H:%M}"
 
 
+# 놓친 장면마다 어디서 시간을 썼는지. 한 차례는 시작 → 추론 → 추론 뒤(기록 쓰기, 다음 차례 확인) 순서다
+STAGES = {
+    "start": "예정보다 늦게 시작해서",
+    "inference": "추론이 제한 시간 {budget:.1f} ms를 거의 다 쓰거나 넘겨서",
+    "after": "추론이 끝난 뒤 다음 차례까지 프로그램이 멈춰 있어서",
+}
+CLOSE_MS = 1  # 제한 시간까지 이만큼도 남지 않았으면 다 쓴 것으로 본다. 추론 뒤에도 할 일이 조금 있다
+
+
 # --- 찾기: 시각은 모두 시작한 뒤 지난 초(t)다 ---
 
-def find_misses(alive, frames, period):
-    """놓친 장면을 1초 단위로 찾는다. slow는 추론이 제한 시간을 넘겨 놓친 것인지."""
-    misses, before, index = [], {"t": 0, "skipped": 0}, 0
-    for event in alive:
-        missed = event["skipped"] - before["skipped"]
-        while index < len(frames) and frames[index]["t"] < before["t"]:
-            index += 1
-        if missed:
-            end = index
-            while end < len(frames) and frames[end]["t"] <= event["t"]:
-                end += 1
-            inside = frames[max(0, index - 1):end]
-            slowest = max((frame["latency_ms"] for frame in frames[index:end]), default=0)
-            gap = max((after["t"] - first["t"] for first, after in zip(inside, inside[1:])), default=0)
-            misses.append({"t": event["t"], "count": missed, "slow": slowest > period * 1000,
-                           "slowest_ms": round(slowest, 1), "gap_ms": round(gap * 1000)})
-        before = event
+def find_misses(frames, period):
+    """건너뛴 차례를 찾고, 바로 앞 장이 어디서 시간을 썼는지 나눈다.
+
+    기록에는 추론이 끝난 때와 걸린 시간이 있으므로 시작한 때를 셈할 수 있다. 예정 시각은 1/fps초 간격의 눈금이고
+    평소에는 거의 정확히 그때 시작한다. 그래서 모든 시작 시각의 중앙값으로 눈금의 위치를 되살린다.
+    """
+    starts = [frame["t"] - frame["latency_ms"] / 1000 for frame in frames]
+    origin = starts[0]
+    for _ in range(2):  # 첫 장이 늦게 시작했으면 한 번으로는 치우칠 수 있다
+        origin += median((start - origin + period / 2) % period - period / 2 for start in starts)
+    turns = [int((start - origin) // period + 1) if (start - origin) % period > 0.95 * period else int((start - origin) // period)
+             for start in starts]  # 눈금보다 아주 조금 이른 것은 셈의 오차다
+    misses, budget = [], period * 1000
+    for i in range(len(frames) - 1):
+        count = turns[i + 1] - turns[i] - 1
+        if count < 1:
+            continue
+        late, latency = max(0, starts[i] - origin - turns[i] * period) * 1000, frames[i]["latency_ms"]
+        left = budget - late - latency  # 추론이 끝난 뒤 다음 차례까지 남은 시간
+        stage = "after" if left > CLOSE_MS else "inference" if latency >= late else "start"
+        misses.append({"t": starts[i], "count": count, "stage": stage, "late_ms": round(late, 1), "latency_ms": round(latency, 1),
+                       # 이보다 오래 멈췄다는 것까지만 알 수 있다
+                       "stall_ms": round(left + (count - 1) * budget, 1) if stage == "after" else 0})
     return misses
 
 
@@ -70,7 +85,7 @@ def split_windows(frames, seconds):
 def find_shaky(windows, misses):
     """이상이 있던 때를 모아 가까운 것끼리 합친다. [(시작, 끝)]"""
     marks = [(t, t + WINDOW) for t, values in windows if len(values) >= 100 and p99(values) > SHAKY * median(values)]
-    marks += [(miss["t"] - 1, miss["t"]) for miss in misses]
+    marks += [(miss["t"], miss["t"] + 1) for miss in misses]
     spans = []
     for start, end in sorted(mark for mark in marks if mark[1] > WARMUP + 1):
         if spans and start - spans[-1][1] <= MERGE:
@@ -137,13 +152,13 @@ def explain_why(facts, known):
 
 def describe_span(start, end, misses, frames, alive, period):
     inside = [miss for miss in misses if start <= miss["t"] <= end]
-    missed, slow = sum(miss["count"] for miss in inside), sum(miss["count"] for miss in inside if miss["slow"])
+    missed = sum(miss["count"] for miss in inside)
     values = [frame["latency_ms"] for frame in frames if start <= frame["t"] <= end]
     detail = f"보통 {median(values):.1f} ms, 느릴 때 {p99(values):.1f} ms, 가장 느린 한 장 {max(values):.1f} ms." if values else ""
-    if slow:
-        detail += f" {slow}장은 추론이 제한 시간 {period * 1000:.0f} ms를 넘겨서 놓쳤습니다."
-    if missed - slow:
-        detail += f" {missed - slow}장은 추론은 제한 시간 안에 끝났는데 놓쳤습니다."
+    for stage, text in STAGES.items():
+        count = sum(miss["count"] for miss in inside if miss["stage"] == stage)
+        if count:
+            detail += f" {count}장은 {text.format(budget=period * 1000)} 놓쳤습니다."
     return {"t": start, "end": end, "missed": missed, "level": "bad" if missed else "idle",
             "title": f"{missed}장을 놓쳤습니다" if missed else "놓친 장면은 없지만 속도가 들쭉날쭉했습니다",
             "detail": detail, "why": explain_why(*board_change(alive, start, end))}
@@ -190,7 +205,7 @@ def analyze(events):
     alive = [event for event in events if event["event"] == "alive"]
     period, seconds = 1 / start["fps"], last["mono"] - zero
 
-    misses, windows = find_misses(alive, frames, period), split_windows(frames, WINDOW)
+    misses, windows = find_misses(frames, period), split_windows(frames, WINDOW)
     spans = find_shaky(windows, misses)
     moments = [describe_span(*span, misses, frames, alive, period) for span in spans]
     moments += [describe_level(*change, alive) for change in find_levels(windows, spans)]
@@ -203,7 +218,7 @@ def analyze(events):
     step = next((size for size in POINT_SECONDS if seconds / size <= MAX_POINTS), POINT_SECONDS[-1])
     level, title, detail = conclude(seconds, frames, spans, moments, period)
     temps, clocks, memory = ([event[key] for event in alive if key in event] for key in ("temp_c", "gpu_mhz", "mem_free_mb"))
-    at_start = sum(miss["count"] for miss in misses if miss["t"] <= WARMUP + 1)
+    at_start = sum(miss["count"] for miss in misses if miss["t"] <= WARMUP)
     facts = [
         ("처리한 장면", f"{len(frames):,}장"),
         ("놓친 장면", f"{sum(miss['count'] for miss in misses)}장" + (f" (켠 직후 {at_start}장 포함)" if at_start else "")),

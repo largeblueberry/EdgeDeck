@@ -27,11 +27,9 @@ HOW_TO_ANSWER = """\
 - 그 시간에 보드에서 무엇을 하고 있었는지 알아야 하면 먼저 저에게 물어봐 주세요.
 - 명령어에 익숙하지 않은 사람도 이해할 수 있게 한국어로 써 주세요."""
 
-PROGRAM = """\
-## 이 프로그램이 하는 일
-- Jetson 보드에서 도는 Python 프로그램입니다. 정해진 속도로 한 장씩 물체 인식 모델(TensorRT)을 돌립니다. 지금은 카메라 대신 무작위 입력을 씁니다.
-- "걸린 시간"은 입력을 GPU로 복사하고, 추론하고, 결과를 가져오는 데 걸린 시간입니다.
-- 제때 시작하지 못한 차례는 몰아서 처리하지 않고 건너뜁니다. 이것이 "놓친 장면"입니다. 그래서 추론이 빨라도 프로그램이 늦게 깨어나면 놓칩니다.
+NO_PROGRAM = "- 이 버전에는 프로그램 설명이 없습니다. 무엇을 하는 프로그램인지, 기록을 어떻게 쓰는지 필요하면 저에게 물어봐 주세요."
+WORDS = """\
+- "놓친 장면"은 예정 시각에 처리하지 못해 건너뛴 차례입니다.
 - "보통"은 중앙값이고 "느릴 때"는 p99(100장 중 느린 쪽 한 장)입니다."""
 
 
@@ -61,11 +59,14 @@ def points_table(report):
                  [[moment(report["started_ts"] + point["t"]), *(point.get(key, "") for _, key in columns)] for point in report["points"]])
 
 
-def build(run, report, runs, history, board, commits):
-    """질문을 뺀 나머지 글. commits는 바로 앞 버전에서 보드 코드가 바뀐 커밋 제목들, 모르면 None."""
+def build(run, report, runs, history, board, commits, program):
+    """질문을 뺀 나머지 글. commits는 바로 앞 버전에서 보드 코드가 바뀐 커밋 제목들, 모르면 None.
+
+    program은 그 버전의 robot/ABOUT.md. 프로그램을 만든 사람이 코드와 함께 고치므로 이 도구는 내용을 모른다.
+    """
     about = run["about"] or {"commit": "모름", "subject": ""}
     sections = ["아래는 로봇 보드에서 돈 프로그램의 실행 하나를 도구가 요약한 것입니다. 기록에서 확인된 사실만 있고 원인 추측은 넣지 않았습니다.",
-                HOW_TO_ANSWER, PROGRAM]
+                HOW_TO_ANSWER, "## 이 프로그램이 하는 일\n" + (program or NO_PROGRAM) + "\n" + WORDS]
 
     versions = [f"- {item['name']}: {item['value'] or '설치되지 않음'}" for item in board["versions"]]
     sections.append("## 보드 (지금 설치된 것)\n" + "\n".join(versions))
@@ -88,8 +89,9 @@ def build(run, report, runs, history, board, commits):
         if misses:
             more = f"\n(모두 {len(misses)}번 중 처음 {MAX_MISSES}번)" if len(misses) > MAX_MISSES else ""
             sections.append("## 장면을 놓친 때\n" + table(
-                ["시각", "놓친 장면", "그 1초에서 가장 오래 걸린 추론 ms", "그 1초에서 두 추론이 끝난 간격의 최대 ms"],
-                [[moment(report["started_ts"] + miss["t"]), miss["count"], miss["slowest_ms"], miss["gap_ms"]] for miss in misses[:MAX_MISSES]]) + more)
+                ["시각", "놓친 장면", "바로 앞 장이 예정보다 늦게 시작한 ms", "바로 앞 장의 추론 ms", "추론이 끝난 뒤 멈춰 있던 ms (최소)"],
+                [[moment(report["started_ts"] + miss["t"]), miss["count"], miss["late_ms"], miss["latency_ms"], miss["stall_ms"] or "-"]
+                 for miss in misses[:MAX_MISSES]]) + more)
         sections.append("## 기록에 없는 것\n" + "\n".join(f"- {name}" for name in report["missing"]))
 
     if commits:
