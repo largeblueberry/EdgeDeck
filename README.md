@@ -27,7 +27,7 @@
 | [docs/06_JETSON_SETUP.md](docs/06_JETSON_SETUP.md) | Jetson 초기 설정 명령과 뜻, 스크립트로 묶는 기준 |
 | [experiment/](experiment/README.md) | 실험마다 왜 했고 무엇을 뜻하는지 |
 | [docs/07_SOURCES.md](docs/07_SOURCES.md) | 외부 값의 출처, 페이지 안의 위치, 원문 |
-| [docs/08_DEPLOY_AND_LOGS.md](docs/08_DEPLOY_AND_LOGS.md) | 배포와 로그 설계 (초안) |
+| [docs/08_DEPLOY_AND_LOGS.md](docs/08_DEPLOY_AND_LOGS.md) | 배포와 로그 설계 |
 | [docs/WEEKLY_LOG.md](docs/WEEKLY_LOG.md) | 금요일 30분 점검 기록 |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | 결정 목록. 무엇을 정했고 이유가 어디에 있는지 |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 막힌 것, 선택지, 고른 이유 |

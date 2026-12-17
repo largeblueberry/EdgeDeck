@@ -15,7 +15,7 @@ if ($Fps -gt 0) { $pace += " --fps $Fps" }
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 ssh $Board "mkdir -p ~/bench/models ~/board_check"
 if ($LASTEXITCODE -ne 0) { Write-Host "Cannot connect to $Board"; exit 1 }
-scp -q "$here\bench.py" "${Board}:bench/"
+scp -q "$here\bench.py" "$here\..\..\robot\inference.py" "${Board}:bench/"
 if ($LASTEXITCODE -ne 0) { Write-Host 'Copy failed'; exit 1 }
 scp -q "$here\..\board_check\board_check.py" "${Board}:board_check/"
 if ($LASTEXITCODE -ne 0) { Write-Host 'Copy failed'; exit 1 }
