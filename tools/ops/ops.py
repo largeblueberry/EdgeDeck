@@ -2,7 +2,8 @@
 """보드에 배포하고 되돌린다. 노트북에서 실행한다.
 
   python tools/ops/ops.py web        화면을 연다 (바탕 화면의 Jetson Ops 아이콘과 같다)
-  python tools/ops/ops.py deploy     최신 커밋을 배포한다
+  python tools/ops/ops.py deploy     GitHub의 main을 배포한다
+  python tools/ops/ops.py deploy --trial  지금 브랜치의 커밋을 시험으로 배포한다
   python tools/ops/ops.py rollback   이전 버전으로 되돌린다
   python tools/ops/ops.py status     지금 상태를 본다
   python tools/ops/ops.py start      배포된 버전을 다시 시작한다
@@ -11,7 +12,6 @@
 처음 한 번은 --board 계정@주소를 붙인다. 다음부터는 저장된 주소를 쓴다.
 """
 import argparse
-import functools
 import gzip
 import json
 import re
@@ -20,9 +20,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent.parent
-sys.path.insert(0, str(REPO / "tools/bench_app"))  # 주소 저장을 실험 앱과 같이 쓴다
-
+from repo import REPO, changes, describe, fetch, is_trial, latest, pack, read_about, trial  # board보다 먼저: 여기서 경로를 더한다
 from board import NO_WINDOW, POWER_MODES, SSH_OPTIONS, BoardError, change_power_mode, load_address, save_address
 import handoff
 from analyze import analyze
@@ -31,49 +29,10 @@ from explain import explain_reason, explain_run, explain_state
 
 BOARD_SIDE = Path(__file__).with_name("board_side.py")
 BOARD_CHECK = REPO / "tools/board_check/board_check.py"
-DEPLOYED = "robot"  # 이 폴더만 보드로 간다
 SSH_TRIES = 3
 
 # board_check 항목 중 배포를 막는 것. 나머지는 알리기만 한다
 BLOCKING = ("L4T 버전", "TensorRT (Python)", "CUDA 라이브러리", "저장 공간")
-
-
-# --- Git ---
-
-def git(*arguments, binary=False):
-    result = subprocess.run(["git", "-C", str(REPO), *arguments], capture_output=True, creationflags=NO_WINDOW)
-    if result.returncode != 0:
-        raise BoardError("Git 오류: " + result.stderr.decode("utf-8", "replace").strip())
-    return result.stdout if binary else result.stdout.decode("utf-8", "replace").strip()
-
-
-@functools.lru_cache(maxsize=None)  # 커밋의 제목은 바뀌지 않는다
-def describe(commit):
-    """커밋의 제목과 만든 사람. 이 노트북에 없는 커밋이면 그렇다고 알린다."""
-    try:
-        subject, author, date = git("log", "-1", "--format=%s%x00%an%x00%cI", commit, "--").split("\0")
-    except BoardError:
-        return {"commit": commit, "subject": "(이 노트북에 없는 커밋)", "author": "", "date": ""}
-    return {"commit": commit, "subject": subject, "author": author, "date": date}
-
-
-@functools.lru_cache(maxsize=None)
-def changes(old, new):
-    """보드로 가는 폴더만 비교한다. (내용이 같은지, 새로 들어가는 커밋, 빠지는 커밋)"""
-    def subjects(range_):
-        return [f"{line[:7]} {line[8:]}" for line in git("log", "--format=%h %s", "--abbrev=7", range_, "--", DEPLOYED).splitlines()]
-    try:
-        same = git("rev-parse", f"{old}:{DEPLOYED}") == git("rev-parse", f"{new}:{DEPLOYED}")
-        return {"same": same, "added": subjects(f"{old}..{new}"), "removed": subjects(f"{new}..{old}")}
-    except BoardError:  # 다른 사람이 배포한, 이 노트북에 없는 커밋
-        return {"same": False, "added": None, "removed": None}
-
-
-def latest():
-    """배포할 커밋과, 커밋하지 않아서 배포를 막는 파일."""
-    uncommitted = git("-c", "core.quotePath=false", "status", "--porcelain", "--", DEPLOYED).splitlines()
-    return {**describe(git("rev-parse", "--short=10", "HEAD")), "branch": git("rev-parse", "--abbrev-ref", "HEAD"),
-            "uncommitted": [line.split(maxsplit=1)[1] for line in uncommitted]}
 
 
 # --- 보드 ---
@@ -133,9 +92,9 @@ def read_state(address):
     warning = next((run["ended"]["title"] for run in runs
                     if not run["live"] and run["release"] == back and run["ended"]["level"] == "bad"), None)
     return {
-        **explain_state(status), "running": status["running"], "power_mode": status["power_mode"], "current": describe(current) if current else None,
+        **explain_state(status), "running": status["running"], "power_mode": status["power_mode"], "current": {**describe(current), "trial": is_trial(current)} if current else None,
         "rollback_to": {**describe(back), "warning": warning} if back else None,
-        "latest": target, "changes": changes(current, target["commit"]) if current else None,
+        "latest": target, "changes": changes(current, target["commit"]) if current and target else None,
         "runs": runs, "history": history[::-1],
     }
 
@@ -177,14 +136,6 @@ def read_run(address, run):
     return report
 
 
-def read_about(release):
-    """그 버전의 프로그램 설명. 지금 것을 쓰면 예전 실행을 잘못 설명한다."""
-    try:
-        return git("show", f"{release}:{DEPLOYED}/ABOUT.md") if release else None
-    except BoardError:  # 설명을 쓰기 전의 버전이거나 이 노트북에 없는 커밋
-        return None
-
-
 def prepare_question(address, run_id):
     """실행 하나를 AI에게 물어볼 글. 화면이 보여 준 뒤 사람이 복사하거나 터미널로 넘긴다."""
     state = read_state(address)
@@ -206,13 +157,11 @@ def ask_in_terminal(address, tool, run, text):
     handoff.open_terminal(tool, run, text, gzip.decompress(read_log(address, run)), REPO)
 
 
-def deploy(address, say):
-    """say(문장)로 진행을 알린다. 보드의 결과 기록을 돌려준다."""
-    target = latest()
+def deploy(address, say, target):
+    """target은 배포할 커밋. say(문장)로 진행을 알리고, 보드의 결과 기록을 돌려준다."""
+    if not target:
+        raise BoardError("배포할 버전을 찾지 못했습니다. 저장소를 git clone으로 받았는지 확인하세요.")
     commit = target["commit"]
-    if target["uncommitted"]:
-        raise BoardError("커밋하지 않은 파일이 있어 배포하지 않았습니다: " + ", ".join(target["uncommitted"]))
-
     say("보드를 점검하는 중")
     report = on_board(address, "--json", script=BOARD_CHECK)
     failed = [item for item in report["checks"] if not item["ok"]]
@@ -226,11 +175,9 @@ def deploy(address, say):
 
     if commit not in ready["releases"]:
         say(f"{commit[:7]} 버전을 보내는 중")
-        # autocrlf가 켜져 있으면 묶을 때 줄 끝이 윈도우 방식으로 바뀐다
-        archive = git("-c", "core.autocrlf=false", "archive", "--format=tar", commit, DEPLOYED, binary=True)
         receive = (f"set -e; cd ~/robot/releases; new=$(mktemp -d .new-XXXXXX); trap 'rm -rf \"$new\"' EXIT; "
                    f"tar -x -C \"$new\"; echo {commit} > \"$new/RELEASE\"; mv -T \"$new\" {commit}")
-        result = ssh(address, receive, archive, timeout=60)
+        result = ssh(address, receive, pack(commit), timeout=60)
         if result.returncode != 0:
             raise BoardError("보내지 못했습니다. 돌던 버전은 그대로입니다.\n" + result.stderr.decode("utf-8", "replace").strip())
 
@@ -240,7 +187,7 @@ def deploy(address, say):
 
 def act(address, action, say):
     if action == "deploy":
-        return deploy(address, say)
+        return deploy(address, say, latest())
     say({"rollback": "이전 버전으로 되돌리는 중", "start": "다시 시작하는 중", "stop": "멈추는 중"}[action])
     return on_board(address, action)
 
@@ -281,7 +228,7 @@ def print_state(state):
             print("  " + text)
     for check in state["health"]:
         print(f"  {'·' if check['ok'] is None else '✔' if check['ok'] else '✘'} {check['name']}: {check['value']}  {check['meaning']}")
-    for label, about in (("지금 버전", state["current"]), ("되돌아갈 버전", state["rollback_to"]), ("최신 커밋", state["latest"])):
+    for label, about in (("지금 버전", state["current"]), ("되돌아갈 버전", state["rollback_to"]), ("배포할 버전(main)", state["latest"])):
         print(f"  {label}: " + (f"{about['commit'][:7]} {about['subject']}" if about else "없음"))
     print("지난 실행")
     for run in state["runs"]:
@@ -294,6 +241,7 @@ def main():
     parser = argparse.ArgumentParser(description="보드에 배포하고 되돌린다")
     parser.add_argument("command", choices=["web", "deploy", "rollback", "status", "start", "stop"])
     parser.add_argument("--board", help="계정@주소. 한 번 적으면 저장한다")
+    parser.add_argument("--trial", action="store_true", help="deploy와 함께: main 대신 지금 브랜치의 커밋을 배포한다. 자기 보드에서 시험할 때만 쓴다")
     parser.add_argument("--port", type=int, default=8091, help="화면을 열 포트")
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):
@@ -311,7 +259,12 @@ def main():
         if args.command == "status":
             print_state(read_state(address))
             return 0
-        entry = act(address, args.command, print)
+        if args.command == "deploy":
+            if not args.trial and not fetch():
+                print("GitHub에 연결하지 못해 마지막으로 받은 main을 배포합니다.")
+            entry = deploy(address, print, trial() if args.trial else latest())
+        else:
+            entry = act(address, args.command, print)
         print(summarize(entry))
         return 0 if entry["ok"] else 1
     except BoardError as error:

@@ -9,6 +9,14 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import web
 
 
+class FaqTest(unittest.TestCase):
+    def test_every_question_has_an_answer(self):
+        faq = web.read_faq()
+        self.assertGreater(len(faq), 3)
+        for item in faq:
+            self.assertTrue(item["question"] and item["answer"], item)
+
+
 class OpenPagesTest(unittest.TestCase):
     def setUp(self):
         self.now = 100.0

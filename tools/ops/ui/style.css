@@ -267,6 +267,15 @@ td { padding: 3px 24px 3px 0; border-bottom: 1px solid var(--line); }
 .report main { margin: 0 auto; max-width: 960px; }
 .report .panel { margin-top: 20px; }
 
+#update { margin-bottom: 20px; border-color: var(--blue); }
+#update-about { white-space: pre-line; }
+#faq details { margin: 0; padding: 10px 0; border-top: 1px solid var(--line); }
+#faq summary { font-size: inherit; font-weight: 600; color: inherit; }
+#opinion { padding-bottom: 18px; }
+#opinion-facts { white-space: pre-line; }
+#opinion-result { margin-top: 8px; font-weight: 600; }
+#opinion .buttons { margin: 8px 0 10px; }
+
 details { margin-top: 4px; }
 summary {
   cursor: pointer;
@@ -296,7 +305,7 @@ dialog {
   color: var(--text);
 }
 dialog::backdrop { background: rgb(10 20 32 / .5); }
-dialog label {
+dialog label, #opinion label {
   display: block;
   margin: 16px 0 4px;
   font-weight: 600;
@@ -305,9 +314,9 @@ dialog label {
 #ask-result { min-height: 1.6em; margin-top: 8px; font-weight: 600; }
 #ask-dialog .buttons { margin-top: 8px; }
 #ask-terminal { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
-dialog textarea { resize: vertical; }
+textarea { resize: vertical; }
 #ask-text { font-size: 13.5px; }
-dialog input, dialog textarea {
+dialog input, textarea {
   width: 100%;
   min-height: 42px;
   margin-bottom: 4px;
@@ -336,8 +345,8 @@ dialog input, dialog textarea {
   nav ul {
     position: static;
     padding: 6px 8px;
-    grid-template-columns: repeat(4, auto);
-    justify-content: space-between;
+    display: flex;
+    flex-wrap: wrap;
   }
   nav a { padding: 0 10px; gap: 6px; }
   #checks li { grid-template-columns: 18px minmax(0, 1fr); }

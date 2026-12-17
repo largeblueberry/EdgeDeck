@@ -4,12 +4,14 @@ import { $, commitText } from "./parts.js";
 import * as askScreen from "./screens/ask.js";
 import * as boardScreen from "./screens/board.js";
 import * as header from "./screens/header.js";
+import * as helpScreen from "./screens/help.js";
 import * as measureScreen from "./screens/measure.js";
 import * as runScreen from "./screens/run.js";
 import * as runsScreen from "./screens/runs.js";
 import * as statusScreen from "./screens/status.js";
+import * as updateBanner from "./screens/update.js";
 
-const SCREENS = ["status", "board", "runs", "run", "measure"];  // run은 "#run/실행번호"로 열고 메뉴에는 없다
+const SCREENS = ["status", "board", "runs", "run", "measure", "help"];  // run은 "#run/실행번호"로 열고 메뉴에는 없다
 const app = {
   state: null,    // 프로그램이 어떤가. 자주 읽는다
   board: null,    // 무엇이 깔려 있나. 약 1.5초 걸려서 필요할 때만 읽는다
@@ -40,7 +42,7 @@ function draw() {
 /** 주소의 # 뒤가 지금 화면이다. 창 제목은 바꾸지 않는다. web.py가 제목으로 열린 창을 찾는다. */
 function showScreen() {
   const wanted = location.hash.slice(1).split("/")[0], current = SCREENS.includes(wanted) ? wanted : "status";
-  const blocked = Boolean(app.offline) || !app.state;
+  const blocked = (Boolean(app.offline) || !app.state) && current !== "help";  // 보드가 안 될 때 도움말이 가장 필요하다
   $("trouble").hidden = !blocked;
   for (const id of SCREENS) $(id).hidden = blocked || id !== current;
   for (const link of document.querySelectorAll("nav a")) {
@@ -166,6 +168,8 @@ boardScreen.listen({ onMode: changeMode, onRecheck: refreshBoard });
 runScreen.listen({ onAgain: openRun, onAsk: () => askScreen.open(app.openedRun) });
 askScreen.listen();
 measureScreen.listen(() => api.openLab().catch(refresh));
+helpScreen.listen(() => app);
+updateBanner.listen();
 addEventListener("hashchange", () => {
   if (!app.busy) $("job").hidden = true;  // 끝난 일의 결과를 다른 화면까지 끌고 가지 않는다
   showScreen();
@@ -187,6 +191,6 @@ refreshBoard();
   for (;;) {
     // 물어볼 때마다 보드의 CPU를 쓴다. 정상일 때는 덜 자주 묻는다
     await new Promise(resolve => setTimeout(resolve, app.state?.level === "ok" && !app.offline ? 15000 : 5000));
-    if (!app.busy && !document.hidden) await refresh();
+    if (!app.busy && !document.hidden && !updateBanner.isRestarting()) await refresh();
   }
 })();

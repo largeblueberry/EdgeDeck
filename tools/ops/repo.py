@@ -1,0 +1,156 @@
+"""저장소에서 무엇을 배포할지, 이 앱을 새로 받을지 정한다.
+
+배포하는 것은 언제나 GitHub의 main이다. 노트북이 어느 브랜치에 있는지는 상관없다. 시험할 때만 지금 커밋을 보낸다.
+"""
+import functools
+import os
+import subprocess
+import sys
+import threading
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent.parent
+sys.path.insert(0, str(REPO / "tools/bench_app"))  # 보드 주소와 오류를 실험 앱과 같이 쓴다
+
+from board import NO_WINDOW, BoardError
+
+DEPLOYED = "robot"  # 이 폴더만 보드로 간다
+MAIN = "origin/main"
+HOME = "https://github.com/largeblueberry/JetsonNavPrep"  # 의견을 받는 곳. 복사해 간 저장소에서도 여기로 모은다
+FETCH_SECONDS = 8
+NEVER_ASK = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}  # 로그인 창이 떠서 멈춰 있지 않게 한다
+
+_fetching = threading.Lock()  # 창이 둘이면 동시에 부른다. git은 동시에 받으면 한쪽이 실패한다
+_checked = None  # GitHub에서 main을 새로 받았나. 아직 안 해 봤으면 None
+
+
+def git(*arguments, binary=False, timeout=None):
+    try:
+        result = subprocess.run(["git", "-C", str(REPO), *arguments], capture_output=True, timeout=timeout,
+                                creationflags=NO_WINDOW, env={**os.environ, **NEVER_ASK})
+    except FileNotFoundError:
+        raise BoardError("Git이 설치되어 있지 않습니다.") from None
+    except subprocess.TimeoutExpired:
+        raise BoardError("GitHub가 응답하지 않습니다.") from None
+    if result.returncode != 0:
+        raise BoardError("Git 오류: " + result.stderr.decode("utf-8", "replace").strip())
+    return result.stdout if binary else result.stdout.decode("utf-8", "replace").strip()
+
+
+def succeeds(*arguments):
+    try:
+        git(*arguments)
+        return True
+    except BoardError:
+        return False
+
+
+@functools.lru_cache(maxsize=None)  # 커밋의 제목은 바뀌지 않는다
+def describe(commit):
+    """커밋의 제목과 만든 사람. 이 노트북에 없는 커밋이면 그렇다고 알린다."""
+    try:
+        subject, author, date = git("log", "-1", "--format=%s%x00%an%x00%cI", commit, "--").split("\0")
+    except BoardError:
+        return {"commit": commit, "subject": "(이 노트북에 없는 커밋)", "author": "", "date": ""}
+    return {"commit": commit, "subject": subject, "author": author, "date": date}
+
+
+def subjects(range_, *paths):
+    return [f"{line[:7]} {line[8:]}" for line in git("log", "--no-merges", "--format=%h %s", "--abbrev=7", range_, "--", *paths).splitlines()]
+
+
+@functools.lru_cache(maxsize=None)
+def changes(old, new):
+    """보드로 가는 폴더만 비교한다. (내용이 같은지, 새로 들어가는 커밋, 빠지는 커밋)"""
+    try:
+        same = git("rev-parse", f"{old}:{DEPLOYED}") == git("rev-parse", f"{new}:{DEPLOYED}")
+        return {"same": same, "added": subjects(f"{old}..{new}", DEPLOYED), "removed": subjects(f"{new}..{old}", DEPLOYED)}
+    except BoardError:  # 다른 사람이 배포한, 이 노트북에 없는 커밋
+        return {"same": False, "added": None, "removed": None}
+
+
+def read_about(release):
+    """그 버전의 프로그램 설명. 지금 것을 쓰면 예전 실행을 잘못 설명한다."""
+    try:
+        return git("show", f"{release}:{DEPLOYED}/ABOUT.md") if release else None
+    except BoardError:  # 설명을 쓰기 전의 버전이거나 이 노트북에 없는 커밋
+        return None
+
+
+def is_trial(commit):
+    """main에 없는 커밋인지. 이 노트북이 모르는 커밋은 판단하지 않는다."""
+    return succeeds("cat-file", "-e", f"{commit}^{{commit}}") and not succeeds("merge-base", "--is-ancestor", commit, MAIN)
+
+
+# --- 배포할 것 ---
+
+def fetch():
+    """GitHub의 main을 새로 받는다. 현장처럼 인터넷이 없으면 마지막으로 받은 것을 쓴다."""
+    global _checked
+    with _fetching:
+        try:
+            git("fetch", "--quiet", "origin", "main", timeout=FETCH_SECONDS)
+            _checked = True
+        except BoardError:
+            _checked = False
+        return _checked
+
+
+def latest():
+    """배포할 커밋. 저장소를 git clone으로 받지 않았으면 None."""
+    try:
+        # waiting: 지금 브랜치에만 있어서 이번 배포에 들어가지 않는 커밋. 올린 줄 알고 예전 것을 배포하지 않게 알린다
+        return {**describe(git("rev-parse", "--short=10", MAIN)), "checked": _checked,
+                "branch": git("rev-parse", "--abbrev-ref", "HEAD"), "waiting": subjects(f"{MAIN}..HEAD", DEPLOYED)}
+    except BoardError:
+        return None
+
+
+def trial():
+    """main에 합치기 전에 보드에서 시험할 커밋: 지금 브랜치의 마지막 커밋."""
+    uncommitted = git("-c", "core.quotePath=false", "status", "--porcelain", "--", DEPLOYED).splitlines()
+    if uncommitted:
+        raise BoardError("커밋하지 않은 파일이 있어 배포하지 않았습니다: " + ", ".join(line.split(maxsplit=1)[1] for line in uncommitted))
+    return describe(git("rev-parse", "--short=10", "HEAD"))
+
+
+def pack(commit):
+    # autocrlf가 켜져 있으면 묶을 때 줄 끝이 윈도우 방식으로 바뀐다
+    return git("-c", "core.autocrlf=false", "archive", "--format=tar", commit, DEPLOYED, binary=True)
+
+
+# --- 이 앱 ---
+
+def app_version():
+    try:
+        return f"{git('rev-parse', '--short=7', 'HEAD')} ({git('rev-parse', '--abbrev-ref', 'HEAD')} 브랜치)"
+    except BoardError:
+        return "모름"
+
+
+def find_update():
+    """main을 쓰는 사람에게만 알린다. 다른 브랜치에 있으면 개발하는 중이므로 건드리지 않는다."""
+    nothing = {"new": [], "blocked": ""}
+    if not fetch():
+        return nothing
+    try:
+        if git("rev-parse", "--abbrev-ref", "HEAD") != "main":
+            return nothing
+        blocked = ""
+        if git("status", "--porcelain", "--untracked-files=no"):
+            blocked = "이 노트북에서 고친 파일이 있어 자동으로 받지 않습니다. 고친 것을 커밋하거나 되돌린 뒤 다시 열어 주세요."
+        elif not succeeds("merge-base", "--is-ancestor", "HEAD", MAIN):
+            blocked = "이 노트북의 main에만 있는 커밋이 있어 자동으로 받지 않습니다."
+        return {"new": subjects(f"HEAD..{MAIN}"), "blocked": blocked}
+    except BoardError:
+        return nothing
+
+
+def update():
+    """앱을 새로 받는다. 앞으로 감기만 하므로 이 노트북에서 고친 것을 덮어쓰지 않는다."""
+    found = find_update()
+    if found["blocked"]:
+        raise BoardError(found["blocked"])
+    if not found["new"]:
+        raise BoardError("받을 새 버전이 없습니다. 인터넷 연결을 확인하세요.")
+    git("merge", "--ff-only", "--quiet", MAIN)

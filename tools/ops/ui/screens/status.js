@@ -15,8 +15,9 @@ export function draw(state, busy) {
   $("health-panel").hidden = !state.health.length;
 
   const { latest, changes, current, rollback_to: back, running } = state;
-  const same = changes?.same, blocked = latest.uncommitted.length > 0;
-  $("power-about").textContent = current ? commitText(current) : "배포한 버전이 없습니다.";
+  const same = changes?.same, blocked = !latest;
+  $("power-about").textContent = !current ? "배포한 버전이 없습니다."
+    : commitText(current) + (current.trial ? "\n시험 버전입니다. main에 없습니다." : "");
   $("power").textContent = running ? "멈추기" : "시작";
   $("power").dataset.action = running ? "stop" : "start";
   $("power").disabled = busy || !current;
@@ -44,9 +45,11 @@ function healthRow(check) {
 }
 
 function deployText(latest, changes) {
-  if (latest.uncommitted.length) return `커밋하지 않은 파일이 있어 배포할 수 없습니다: ${latest.uncommitted.join(", ")}`;
-  if (changes?.same) return "보드로 갈 내용이 지금 버전과 같습니다.";
-  const lines = [`${latest.branch} 브랜치의 ${commitText(latest)}`];
+  if (!latest) return "배포할 버전을 찾지 못했습니다. 저장소를 git clone으로 받아야 합니다.";
+  const lines = [changes?.same ? "보드로 갈 내용이 지금 버전과 같습니다." : commitText(latest)];
+  if (latest.checked === false) lines.push("GitHub에 연결하지 못해 마지막으로 받은 main입니다.");
+  if (latest.waiting.length) lines.push(`${latest.branch} 브랜치의 변경 ${latest.waiting.length}개는 아직 GitHub의 main에 없어 들어가지 않습니다.`);
+  if (changes?.same) return lines.join("\n");
   if (changes?.added === null) lines.push("지금 보드의 버전은 이 노트북에 없는 커밋입니다. 배포하면 다른 사람의 변경이 빠질 수 있습니다.");
   if (changes?.added?.length) lines.push("새로 들어감: " + changes.added.join(", "));
   if (changes?.removed?.length) lines.push("주의. 빠지는 변경: " + changes.removed.join(", "));
