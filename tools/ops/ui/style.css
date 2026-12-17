@@ -152,7 +152,7 @@ main {
 .panel + .panel { margin-top: 20px; }
 .columns > .panel + .panel { margin-top: 0; }
 .columns + .panel, #board-body { margin-top: 20px; }
-.panel > ul > li, .choice { border-top: 1px solid var(--line); padding: 12px 0; }
+.panel > ul > li, .panel .log > li, .choice { border-top: 1px solid var(--line); padding: 12px 0; }
 
 #health li {
   display: grid;
@@ -215,6 +215,58 @@ main {
   grid-template-columns: 88px minmax(0, 1fr);
   gap: 2px 12px;
 }
+
+/* 실행 하나 */
+#run-report .panel { margin-top: 20px; }
+#run-raw { margin-top: 16px; }
+#run .buttons { margin-top: 0; }
+.facts div {
+  display: grid;
+  grid-template-columns: 170px minmax(0, 1fr);
+  gap: 12px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.facts dt { color: var(--dim); }
+figure { position: relative; margin: 0 0 10px; }
+figcaption {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  margin-bottom: 6px;
+  font-size: 13.5px;
+}
+.key { display: flex; align-items: center; gap: 7px; }
+.key::before { content: ""; width: 18px; height: 3px; background: var(--blue); }
+.key.band::before { height: 11px; opacity: .35; }
+.key.limit::before { height: 0; background: none; border-top: 2px dashed var(--dim); }
+.key.miss::before { width: 2px; height: 13px; background: var(--bad); }
+.chart { display: block; width: 100%; height: auto; }
+.chart text { fill: var(--dim); font-size: 13px; }
+.chart .grid { stroke: var(--line); }
+.chart .limit { stroke: var(--dim); stroke-width: 1.5; stroke-dasharray: 6 5; }
+.chart .band { fill: var(--blue); fill-opacity: .35; }
+.chart .usual { fill: none; stroke: var(--blue); stroke-width: 2; stroke-linejoin: round; }
+.chart .span { fill: var(--bad); fill-opacity: .1; }
+.chart .miss { stroke: var(--bad); stroke-width: 2; }
+.chart .cursor { stroke: var(--text); }
+.tip {
+  position: absolute;
+  padding: 6px 10px;
+  background: var(--panel);
+  border: 1px solid var(--dim);
+  border-radius: 6px;
+  white-space: pre-line;
+  pointer-events: none;
+}
+table { margin-top: 6px; border-collapse: collapse; font-size: 13.5px; }
+td { padding: 3px 24px 3px 0; border-bottom: 1px solid var(--line); }
+
+/* 저장한 보고서: 메뉴가 없는 한 장 */
+.report { display: block; }
+.report main { margin: 0 auto; max-width: 960px; }
+.report .panel { margin-top: 20px; }
+
 details { margin-top: 4px; }
 summary {
   cursor: pointer;
@@ -249,7 +301,13 @@ dialog label {
   margin: 16px 0 4px;
   font-weight: 600;
 }
-dialog input {
+#ask-dialog { width: min(720px, calc(100vw - 32px)); }
+#ask-result { min-height: 1.6em; margin-top: 8px; font-weight: 600; }
+#ask-dialog .buttons { margin-top: 8px; }
+#ask-terminal { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
+dialog textarea { resize: vertical; }
+#ask-text { font-size: 13.5px; }
+dialog input, dialog textarea {
   width: 100%;
   min-height: 42px;
   margin-bottom: 4px;

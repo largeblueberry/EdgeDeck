@@ -1,19 +1,21 @@
 """보드의 상태를 "무슨 일이고, 그래서 무엇을 하면 되나"로 바꾼다. 화면과 명령이 같은 문장을 쓴다.
 
-기록으로 확인된 것과 짐작한 것을 구분한다. 짐작은 certain=False로 표시한다.
+기록을 근거로 보여 줄 수 있는 것만 말한다. 이유가 기록에 없으면 없다고 하고 짐작하지 않는다.
 """
 
 # (이유에 들어 있는 글자, 쉬운 설명, 할 일). 위에서부터 처음 맞는 것을 쓴다
 KNOWN_REASONS = [
     ("엔진이 없음", "보드에 모델 엔진 파일이 없습니다.", "엔진을 ~/robot/shared/models에 넣은 뒤 다시 배포하세요."),
-    ("엔진을 읽지 못함", "모델 엔진이 깨졌거나 이 보드에서 만든 것이 아닙니다.", "엔진을 이 보드에서 다시 만드세요."),
-    ("CUDA 오류", "GPU에서 오류가 났습니다. 메모리가 부족할 때도 나옵니다.", "다른 GPU 프로그램을 끄고 다시 시작하세요."),
+    ("엔진을 읽지 못함", "모델 엔진 파일을 읽지 못했습니다.", "엔진을 이 보드에서 다시 만드세요."),
+    ("CUDA 오류", "GPU 작업이 실패했습니다.", "다시 시작하세요. 반복되면 이전 버전으로 되돌리세요."),
     ("SyntaxError", "코드에 문법 오류가 있습니다.", "이 커밋의 코드를 고쳐 새로 커밋하세요."),
-    ("ModuleNotFoundError", "필요한 파일이나 패키지가 없습니다.", "빠진 이름을 확인하세요. 코드 파일이면 커밋에서 빠졌을 수 있습니다."),
+    ("ModuleNotFoundError", "필요한 파일이나 패키지가 없습니다.", "원문에 나온 이름이 이 커밋에 있는지 확인하세요."),
     ("ImportError", "필요한 파일이나 패키지를 불러오지 못했습니다.", "이 커밋의 import를 확인하세요."),
     ("정상 신호", "켜졌지만 제때 일을 시작하지 못했습니다.", "이 커밋에서 시작할 때 오래 걸리는 부분을 확인하세요."),
 ]
 RESTART = "다시 시작하세요. 반복되면 이전 버전으로 되돌리세요."
+
+ACTION_NAMES = {"deploy": "배포", "rollback": "되돌리기", "start": "다시 시작", "stop": "멈춤", "mode": "전원 모드 변경"}
 
 STARTING_SECONDS = 10  # 켠 지 이만큼 안 됐으면 기록이 없어도 고장이 아니다. board_side의 CHECK_SECONDS와 같다
 MIN_SAMPLES = 300  # 이보다 적으면 p99가 한두 번의 느린 추론에 휘둘린다
@@ -48,8 +50,8 @@ def explain_run(run, history):
     lines = run["system_lines"]
     system = " ".join(lines)
 
-    def result(level, title, why, todo="", certain=True, evidence=lines):
-        return {"level": level, "title": title, "why": why, "todo": todo, "certain": certain, "evidence": evidence}
+    def result(level, title, why, todo="", evidence=lines):
+        return {"level": level, "title": title, "why": why, "todo": todo, "evidence": evidence}
 
     if run["last_event"] == "error":
         meaning, todo = explain_reason(run["reason"])
@@ -64,12 +66,11 @@ def explain_run(run, history):
         if action:
             title = {"stop": "사람이 멈췄습니다", "start": "다시 시작하려고 멈췄습니다", "deploy": "새 버전을 배포하려고 멈췄습니다",
                      "rollback": "이전 버전으로 되돌리려고 멈췄습니다", "mode": "전원 모드를 바꾸려고 멈췄습니다"}[action["action"]]
-            return result("idle", title, "정상적으로 끝났습니다.", evidence=[f"이 앱의 기록: {action['action']} {action['commit'][:7]}"])
-        if not run["same_boot"]:
+            return result("idle", title, "정상적으로 끝났습니다.", evidence=[f"이 앱의 기록: {ACTION_NAMES[action['action']]} {action['commit'][:7]}"])
+        if not run["same_boot"] and run["boot_ended_cleanly"]:
             return result("idle", "보드를 끄거나 다시 켜서 멈췄습니다", "프로그램은 정상적으로 끝났습니다. 보드를 켜도 저절로 시작하지 않는 설정입니다.",
-                          "다시 시작하세요.", certain=run["boot_ended_cleanly"] is True)
-        return result("idle", "이 앱이 아닌 곳에서 멈췄습니다", "정상적으로 끝났지만 이 앱에는 멈춘 기록이 없습니다. 터미널에서 멈췄을 수 있습니다.",
-                      certain=False)
+                          "다시 시작하세요.")
+        return result("idle", "이 앱이 아닌 곳에서 멈췄습니다", "멈추라는 요청을 받고 정상적으로 끝났습니다. 누가 멈췄는지는 기록에 없습니다.")
 
     # 여기부터는 마지막 기록을 남기지 못하고 끝난 경우다
     if "OOM killer" in system or "oom-kill" in system:
@@ -82,11 +83,10 @@ def explain_run(run, history):
         who = "누군가 명령으로 껐습니다." if "on client request" in system else "누가 껐는지는 기록에 없습니다."
         return result("bad", "강제로 꺼졌습니다", f"프로그램이 스스로 끝난 것이 아닙니다. {who}", RESTART)
     if any(signal in system for signal in ("/SEGV", "/ABRT", "/BUS", "/ILL")):
-        return result("bad", "프로그램이 깨져서 꺼졌습니다", "Python이 아니라 그 아래 라이브러리(GPU, TensorRT 등)에서 죽었을 때 나옵니다.", RESTART)
+        return result("bad", "프로그램이 깨져서 꺼졌습니다", "Python 오류가 아니라 시스템 신호로 끝났습니다. 어디서 났는지는 기록에 없습니다.", RESTART)
     if not run["same_boot"] and run["boot_ended_cleanly"] is False:
-        return result("bad", "보드의 전원이 갑자기 끊긴 것 같습니다", "프로그램과 보드 모두 끝내는 기록 없이 끊겼습니다.",
-                      "전원 연결을 확인한 뒤 다시 시작하세요.", certain=False)
-    return result("bad", "갑자기 꺼졌습니다", "이유를 알 수 있는 기록이 남지 않았습니다.", RESTART, certain=False)
+        return result("bad", "보드가 종료 기록 없이 꺼졌습니다", "프로그램과 보드의 기록이 모두 도중에 끊겼습니다. 정상 종료가 아닙니다.", RESTART)
+    return result("bad", "갑자기 꺼졌습니다", "이유는 기록에 없습니다.", RESTART)
 
 
 # --- 지금 잘 돌고 있나 ---
@@ -102,8 +102,10 @@ def explain_health(run, older=()):
         add("속도", None, f"재는 중입니다 ({run['samples']}/{MIN_SAMPLES}장)")
     else:
         missed, window = run["recent_skipped"], f"최근 {run['window_seconds']:.0f}초 동안"
+        earlier = run["skipped_after_warmup"] - missed
+        before = f" 그 전에는 {earlier}장을 놓쳤습니다. 언제였는지는 실행 기록에서 볼 수 있습니다." if earlier > 0 else ""
         add("속도", not missed, f"초당 {run['fps_actual']:.1f}장 (목표 {run['fps']:g}장)",
-            f"{window} {missed}장을 놓쳤습니다." if missed else f"{window} 놓친 장면이 없습니다.")
+            (f"{window} {missed}장을 놓쳤습니다." if missed else f"{window} 놓친 장면이 없습니다.") + before)
         budget = 1000 / run["fps"]
         left = budget - run["p99_ms"]
         add("여유", left > 0, f"한 장에 {budget:.0f} ms 중 {run['p99_ms']:.0f} ms 사용",
@@ -126,7 +128,7 @@ def explain_health(run, older=()):
             ratio = run["mean_ms"] / best["mean_ms"]
             value = f"평균 {best['mean_ms']:.1f} → {run['mean_ms']:.1f} ms"
             if ratio > SLOWER:
-                add(name, False, value, f"{(ratio - 1) * 100:.0f}% 느려졌습니다. 이번에 바뀐 코드나 함께 도는 프로그램을 확인하세요.")
+                add(name, False, value, f"{(ratio - 1) * 100:.0f}% 느려졌습니다.")
             else:
                 add(name, True, value, "비슷합니다." if ratio > 2 - SLOWER else f"{(1 - ratio) * 100:.0f}% 빨라졌습니다.")
     return checks

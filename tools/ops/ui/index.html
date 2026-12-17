@@ -74,11 +74,32 @@
     </div>
   </section>
 
+  <section id="run" hidden>
+    <div class="head"><p><a href="#runs">실행 기록으로 돌아가기</a></p><div class="buttons"><button id="run-again" hidden>다시 분석</button><button id="run-save" disabled>보고서 저장</button><button id="run-ask" class="main" disabled>AI에게 물어보기</button></div></div>
+    <article id="run-report"></article>
+    <p id="run-raw" class="small dim"></p>
+  </section>
+
   <section id="measure" hidden>
     <div class="head"><div><h1>성능 측정</h1><p>모델을 일정 시간 돌려 추론 속도, 전력, 온도를 잽니다.</p></div></div>
     <div class="panel choice"><div><p><strong>Jetson Lab</strong></p><p id="lab-about" class="small dim"></p></div><button id="lab">열기</button></div>
   </section>
 </main>
+<dialog id="ask-dialog" aria-labelledby="ask-title">
+  <h2 id="ask-title">AI에게 물어보기</h2>
+  <p>아래 글을 복사해 쓰시는 AI 대화창에 붙여 넣으세요. 이 글만으로 맥락이 전달됩니다.</p>
+  <label for="ask-question">질문 (고쳐도 됩니다)</label>
+  <textarea id="ask-question" rows="2"></textarea>
+  <label for="ask-text">함께 넘길 사실</label>
+  <textarea id="ask-text" rows="11" readonly></textarea>
+  <p class="small dim">커밋 제목과 측정값이 들어 있습니다. 보드 주소, 계정, 비밀번호는 넣지 않습니다.</p>
+  <p id="ask-result" role="status"></p>
+  <div class="buttons"><button id="ask-close">닫기</button><button id="ask-copy" class="main">질문 복사</button></div>
+  <div id="ask-terminal" hidden>
+    <p class="small dim">이 노트북의 터미널에서 이어서 물을 수도 있습니다. 코드와 원본 기록까지 볼 수 있습니다.</p>
+    <div class="buttons" id="ask-tools"></div>
+  </div>
+</dialog>
 <dialog id="mode-dialog" aria-labelledby="mode-question">
   <form method="dialog">
     <h2 id="mode-question"></h2>

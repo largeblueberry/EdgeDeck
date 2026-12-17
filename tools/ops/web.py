@@ -14,7 +14,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from ops import NO_WINDOW, REPO, BoardError, act, change_mode, read_board, read_log, read_state, summarize
+from ops import NO_WINDOW, REPO, BoardError, act, ask_in_terminal, change_mode, prepare_question, read_board, read_log, read_run, read_state, summarize
 
 UI = Path(__file__).with_name("ui")
 ICON = Path(__file__).with_name("jetson-ops.ico")
@@ -22,6 +22,7 @@ LAB = REPO / "tools/bench_app/app.py"  # 측정 화면을 여기로 옮기기 �
 NAME = "jetson-ops"
 TITLE = "Jetson Ops"  # ui/index.html의 제목과 같아야 열린 창을 찾는다
 FIRST_OPEN_SECONDS = 60  # 처음 화면이 열릴 때까지 기다리는 시간
+MAX_BODY = 1024 * 1024
 CLOSE_SECONDS = 5  # 새로 고침도 잠깐 끊긴다. 이만큼 기다려 보고 끈다
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 ACTIONS = ("deploy", "rollback", "start", "stop")
@@ -119,6 +120,16 @@ def make_handler(address, port, job, pages):
                     self.reply(200, (read_state if self.path == "/api/state" else read_board)(address))
                 except BoardError as error:
                     self.reply(502, {"error": str(error)})
+            elif self.path.startswith("/api/ask/"):
+                try:
+                    self.reply(200, prepare_question(address, self.path.removeprefix("/api/ask/")))
+                except BoardError as error:
+                    self.reply(502, {"error": str(error)})
+            elif self.path.startswith("/api/run/"):
+                try:
+                    self.reply(200, {"report": read_run(address, self.path.removeprefix("/api/run/"))})
+                except BoardError as error:
+                    self.reply(502, {"error": str(error)})
             elif self.path.startswith("/api/log/"):
                 run = self.path.removeprefix("/api/log/")
                 try:
@@ -136,13 +147,15 @@ def make_handler(address, port, job, pages):
                 subprocess.Popen([sys.executable, str(LAB)], cwd=LAB.parent, creationflags=NO_WINDOW)
                 return self.reply(202, {"error": ""})
             action = self.path.removeprefix("/api/do/")
+            try:
+                if self.path == "/api/ask":
+                    ask_in_terminal(address, *self.read_body("tool", "run", "text"))
+                    return self.reply(202, {"error": ""})
+                if self.path == "/api/mode":
+                    mode, password = self.read_body("mode", "password")
+            except BoardError as error:
+                return self.reply(400, {"error": str(error)})
             if self.path == "/api/mode":
-                try:
-                    length = min(int(self.headers.get("Content-Length", 0)), 4096)
-                    wanted = json.loads(self.rfile.read(length))
-                    mode, password = str(wanted["mode"]), str(wanted["password"])
-                except (ValueError, KeyError, TypeError):
-                    return self.reply(400, {"error": "잘못된 요청"})
                 work = lambda say: change_mode(address, mode, password, say)
             elif action in ACTIONS:
                 work = lambda say: act(address, action, say)
@@ -150,6 +163,14 @@ def make_handler(address, port, job, pages):
                 return self.reply(404, {"error": "없는 동작"})
             started = job.start(work)
             self.reply(202 if started else 409, {"error": "" if started else "다른 작업이 진행 중입니다."})
+
+        def read_body(self, *names):
+            """받은 JSON에서 글자 값만 차례로 꺼낸다."""
+            try:
+                wanted = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), MAX_BODY)))
+                return [str(wanted[name]) for name in names]
+            except (ValueError, KeyError, TypeError):
+                raise BoardError("잘못된 요청입니다.") from None
 
         def stay_connected(self):
             """화면이 닫힐 때까지 연결을 잡고 있는다. 1초마다 보내 봐야 끊긴 것을 안다."""

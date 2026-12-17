@@ -26,7 +26,9 @@ ALIVE_NEEDED = 2
 KEEP_RELEASES = 3
 SHOW_RUNS = 10
 TAIL_BYTES = 256 * 1024  # 30 FPS로 약 45초
-FACTS_VERSION = 1  # 모으는 사실이 바뀌면 올린다. 저장해 둔 것을 버리고 다시 모은다
+HEAD_BYTES = 64 * 1024  # 켠 직후 약 10초
+WARMUP_SECONDS = 6  # 켠 직후에 놓친 장면은 이상으로 세지 않는다. analyze.py와 같다
+FACTS_VERSION = 2  # 모으는 사실이 바뀌면 올린다. 저장해 둔 것을 버리고 다시 모은다
 
 
 # --- 판단만 하는 함수: 보드 없이 시험한다 ---
@@ -272,14 +274,15 @@ def boot_ended_cleanly(boot):
 
 
 def collect_facts(file, boot_now):
-    """실행 하나의 요약. 파일이 커도 앞 한 줄과 뒤쪽만 읽는다."""
+    """실행 하나의 요약. 파일이 커도 앞부분과 뒤쪽만 읽는다. 전체 분석은 노트북에서 한다(analyze.py)."""
     with open(file, "rb") as opened:
-        first = parse_lines(opened.readline().decode("utf-8", errors="ignore"))
+        head = parse_lines(opened.read(HEAD_BYTES).decode("utf-8", errors="ignore"))
         opened.seek(max(0, file.stat().st_size - TAIL_BYTES))
         events = parse_lines(opened.read().decode("utf-8", errors="ignore"))
-    if not first or not events:
+    if not head or not events:
         return None
-    first, last = first[0], events[-1]
+    first, last = head[0], events[-1]
+    warmup = [event["skipped"] for event in head if event["event"] == "alive" and event["mono"] - first["mono"] <= WARMUP_SECONDS]
     frames = [event for event in events if event["event"] == "frame"]
     alive = [event for event in events if event["event"] == "alive"]
     latencies = sorted(event["latency_ms"] for event in frames)
@@ -290,6 +293,7 @@ def collect_facts(file, boot_now):
         "boot": last["boot"], "started_ts": first["ts"], "last_ts": last["ts"], "last_mono": last["mono"],
         "seconds": round(last["mono"] - first["mono"], 1), "last_event": last["event"], "reason": last.get("reason"),
         "frames": alive[-1]["frames"] if alive else len(frames), "skipped": alive[-1]["skipped"] if alive else 0,
+        "skipped_after_warmup": alive[-1]["skipped"] - max(warmup, default=0) if alive else 0,
         # 아래는 모두 마지막 약 45초의 값이다
         "samples": len(latencies), "window_seconds": round(window, 1),
         "fps_actual": round((len(frames) - 1) / window, 2) if window else None,

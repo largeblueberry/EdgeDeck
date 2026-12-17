@@ -1,17 +1,20 @@
 // 상태를 한곳에 들고, 바뀌면 화면들을 다시 그린다. 파일별 역할은 README.md에 있다.
 import * as api from "./api.js";
 import { $, commitText } from "./parts.js";
+import * as askScreen from "./screens/ask.js";
 import * as boardScreen from "./screens/board.js";
 import * as header from "./screens/header.js";
 import * as measureScreen from "./screens/measure.js";
+import * as runScreen from "./screens/run.js";
 import * as runsScreen from "./screens/runs.js";
 import * as statusScreen from "./screens/status.js";
 
-const SCREENS = ["status", "board", "runs", "measure"];
+const SCREENS = ["status", "board", "runs", "run", "measure"];  // run은 "#run/실행번호"로 열고 메뉴에는 없다
 const app = {
   state: null,    // 프로그램이 어떤가. 자주 읽는다
   board: null,    // 무엇이 깔려 있나. 약 1.5초 걸려서 필요할 때만 읽는다
   offline: null,  // 상태를 읽지 못한 이유 { title, detail }
+  openedRun: null,  // 자세히 보고 있는 실행의 번호
   busy: false,    // 배포처럼 오래 걸리는 일을 하는 중
 };
 
@@ -36,12 +39,12 @@ function draw() {
 
 /** 주소의 # 뒤가 지금 화면이다. 창 제목은 바꾸지 않는다. web.py가 제목으로 열린 창을 찾는다. */
 function showScreen() {
-  const wanted = location.hash.slice(1), current = SCREENS.includes(wanted) ? wanted : "status";
+  const wanted = location.hash.slice(1).split("/")[0], current = SCREENS.includes(wanted) ? wanted : "status";
   const blocked = Boolean(app.offline) || !app.state;
   $("trouble").hidden = !blocked;
   for (const id of SCREENS) $(id).hidden = blocked || id !== current;
   for (const link of document.querySelectorAll("nav a")) {
-    if (link.hash === "#" + current) link.setAttribute("aria-current", "page");
+    if (link.hash === "#" + (current === "run" ? "runs" : current)) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
 }
@@ -67,6 +70,7 @@ async function refresh() {
   }
   draw();
   if (wasOffline && !app.offline) refreshBoard();
+  if (location.hash.startsWith("#run/") && !app.openedRun) openRun();  // 이 화면에서 새로 고쳤을 때
 }
 
 let checking = false, checkAgain = false;
@@ -90,6 +94,25 @@ async function refreshBoard() {
   checking = false;
   boardScreen.drawChecking(false);
   header.draw(app);
+}
+
+/** 주소가 가리키는 실행을 노트북으로 받아 분석한 결과를 보여 준다. */
+async function openRun() {
+  const [screen, id] = location.hash.slice(1).split("/");
+  const run = screen === "run" && app.state?.runs.find(item => item.run === id);
+  if (!run) {
+    app.openedRun = null;
+    if (screen === "run" && app.state) location.hash = "#runs";  // 오래돼서 지워진 실행이다
+    return;
+  }
+  app.openedRun = id;
+  runScreen.drawLoading();
+  try {
+    const { report } = await api.loadRun(id);
+    if (app.openedRun === id) runScreen.draw(run, report);  // 그사이 다른 실행을 열었으면 버린다
+  } catch (error) {
+    if (app.openedRun === id) runScreen.drawFailure(error.message);
+  }
 }
 
 // --- 하기 ---
@@ -140,10 +163,13 @@ async function changeMode(mode, password) {
 
 statusScreen.listen(act);
 boardScreen.listen({ onMode: changeMode, onRecheck: refreshBoard });
+runScreen.listen({ onAgain: openRun, onAsk: () => askScreen.open(app.openedRun) });
+askScreen.listen();
 measureScreen.listen(() => api.openLab().catch(refresh));
 addEventListener("hashchange", () => {
   if (!app.busy) $("job").hidden = true;  // 끝난 일의 결과를 다른 화면까지 끌고 가지 않는다
   showScreen();
+  openRun();
   scrollTo(0, 0);
 });
 addEventListener("beforeunload", event => { if (app.busy && app.state) event.preventDefault(); });  // 작업 중에 닫으면 한 번 묻는다

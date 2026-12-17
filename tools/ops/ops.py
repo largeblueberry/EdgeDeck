@@ -12,6 +12,7 @@
 """
 import argparse
 import functools
+import gzip
 import json
 import re
 import subprocess
@@ -23,6 +24,9 @@ REPO = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(REPO / "tools/bench_app"))  # 주소 저장을 실험 앱과 같이 쓴다
 
 from board import NO_WINDOW, POWER_MODES, SSH_OPTIONS, BoardError, change_power_mode, load_address, save_address
+import handoff
+from analyze import analyze
+from board_side import parse_lines
 from explain import explain_reason, explain_run, explain_state
 
 BOARD_SIDE = Path(__file__).with_name("board_side.py")
@@ -127,11 +131,16 @@ def read_state(address):
     }
 
 
+_board = None  # 마지막으로 읽은 보드 환경. AI에게 넘길 글에 쓴다
+
+
 def read_board(address):
     """보드에 무엇이 깔려 있고 팀 기준과 같은지. 약 1.5초 걸려서 화면이 필요할 때만 부른다."""
+    global _board
     report = on_board(address, "--json", script=BOARD_CHECK, timeout=60)
     for item in report["checks"]:
         item["blocks_deploy"] = item["name"] in BLOCKING
+    _board = report
     return report
 
 
@@ -139,10 +148,44 @@ def read_log(address, run):
     """실행 하나의 기록 전체를 gzip으로 받는다."""
     if not re.fullmatch(r"[0-9a-f-]+", run):
         raise BoardError("없는 실행 번호입니다.")
-    result = ssh(address, f"gzip -c ~/robot/logs/{run}/infer.jsonl", None, timeout=120)
+    result = ssh(address, f"nice -n 19 gzip -c ~/robot/logs/{run}/infer.jsonl", None, timeout=120)
     if result.returncode != 0:
         raise BoardError("기록을 찾을 수 없습니다. 오래돼서 지워졌을 수 있습니다.")
     return result.stdout
+
+
+_reports = {}  # 끝난 실행은 다시 받아 분석하지 않는다
+
+
+def read_run(address, run):
+    """실행 하나를 처음부터 끝까지 분석한 결과. 원본은 노트북으로 받아 여기서 분석한다. 추론 전에 끝났으면 None."""
+    if run in _reports:
+        return _reports[run]
+    events = parse_lines(gzip.decompress(read_log(address, run)).decode("utf-8", errors="ignore"))
+    report = analyze(events)
+    if events and events[-1]["event"] in ("stop", "error"):
+        _reports[run] = report
+    return report
+
+
+def prepare_question(address, run_id):
+    """실행 하나를 AI에게 물어볼 글. 화면이 보여 준 뒤 사람이 복사하거나 터미널로 넘긴다."""
+    state = read_state(address)
+    runs = state["runs"]
+    index = next((i for i, run in enumerate(runs) if run["run"] == run_id), None)
+    if index is None:
+        raise BoardError("오래돼서 지워진 실행입니다.")
+    run, report = runs[index], read_run(address, run_id)
+    before = next((other["release"] for other in runs[index + 1:] if other["release"] not in (None, run["release"])), None)
+    commits = changes(before, run["release"])["added"] if before and run["release"] else None
+    text = handoff.build(run, report, runs, state["history"], _board or read_board(address), commits)
+    return {"question": handoff.suggest_question(run, report), "text": text, "tools": handoff.installed_tools()}
+
+
+def ask_in_terminal(address, tool, run, text):
+    if tool not in handoff.installed_tools():
+        raise BoardError("이 노트북에 없는 AI입니다.")
+    handoff.open_terminal(tool, run, text, gzip.decompress(read_log(address, run)), REPO)
 
 
 def deploy(address, say):
@@ -225,7 +268,7 @@ def print_state(state):
     print("지난 실행")
     for run in state["runs"]:
         ended = run.get("ended")
-        text = "지금 돌고 있음" if run["live"] else ended["title"] + ("" if ended["certain"] else " (짐작)")
+        text = "지금 돌고 있음" if run["live"] else ended["title"]
         print(f"  {datetime.fromtimestamp(run['started_ts']):%m-%d %H:%M}  {(run['release'] or '?')[:7]}  {run['seconds']:.0f}초  {text}")
 
 

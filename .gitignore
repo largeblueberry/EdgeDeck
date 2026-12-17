@@ -7,4 +7,5 @@ reviews/
 # 실험 앱: 보드 주소와 만든 공유 페이지
 tools/bench_app/local.json
 tools/bench_app/shared/
+tools/ops/ask/
 __pycache__/

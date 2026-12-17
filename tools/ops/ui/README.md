@@ -9,7 +9,9 @@
 | `main.js` | 상태를 한곳에 들고, 바뀌면 화면들을 다시 그린다. 버튼을 누르면 무엇을 할지 정한다 | Activity + ViewModel |
 | `api.js` | `web.py`와 주고받기 | Repository |
 | `parts.js` | 여러 화면이 함께 쓰는 작은 조각 | 공용 View |
+| `chart.js` | 실행 하나의 속도 그래프 | 커스텀 View |
 | `screens/*.js` | 화면 하나씩. 받은 상태를 그리기만 한다 | Fragment |
 
-흐름은 한 방향이다: `api.js` → `main.js`의 상태 → `screens/`의 `draw`. 화면은 서버를 직접 부르지 않는다.
-문장과 판정은 여기서 만들지 않는다. `explain.py`가 만든 것을 보여 주기만 한다.
+흐름은 한 방향이다: `api.js` → `main.js`의 상태 → `screens/`의 `draw`. 화면은 서버를 직접 부르지 않는다. 예외는 스스로 끝나는 창인 `ask.js`와 파일을 만드는 보고서 저장이다.
+문장과 판정은 여기서 만들지 않는다. `explain.py`(지금 상태, 멈춘 이유)와 `analyze.py`(실행 하나의 전체 분석)가 만든 것을 보여 주기만 한다.
+둘 다 사실만 말한다. AI에게 넘길 글은 `handoff.py`가 만들고, 복사와 터미널이 같은 글을 쓴다.

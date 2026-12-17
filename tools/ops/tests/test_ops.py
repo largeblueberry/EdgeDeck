@@ -19,7 +19,7 @@ def entry(action, commit, before=None, ok=True, reason=None, restored=None, ts=1
 
 def run(**changes):
     return {"release": A, "fps": 30, "power_mode": "25W", "samples": 1000, "window_seconds": 45, "fps_actual": 30.0,
-            "recent_skipped": 0, "mean_ms": 16.3, "p99_ms": 16.6, "temp_c": 45.0, "mem_free_mb": 4000, "gpu_mhz": 306, "silent_seconds": 0.5,
+            "recent_skipped": 0, "skipped_after_warmup": 0, "mean_ms": 16.3, "p99_ms": 16.6, "temp_c": 45.0, "mem_free_mb": 4000, "gpu_mhz": 306, "silent_seconds": 0.5,
             "same_boot": True, "boot_ended_cleanly": None, "last_event": "frame", "last_ts": 1000.0, "reason": None,
             "system_lines": [], **changes}
 
@@ -101,10 +101,9 @@ class WhyItEndedTest(unittest.TestCase):
     def test_out_of_memory_is_not_reported_as_a_plain_kill(self):
         self.assertIn("메모리", self.why(system_lines=OOM)["title"])
 
-    def test_guess_is_marked(self):
-        self.assertFalse(self.why()["certain"])
-        self.assertFalse(self.why(same_boot=False, boot_ended_cleanly=False)["certain"])
-        self.assertTrue(self.why(system_lines=OOM)["certain"])
+    def test_unrecorded_cause_is_said_to_be_unrecorded(self):
+        for result in (self.why(), self.why(last_event="stop", reason="SIGTERM")):
+            self.assertIn("기록에 없습니다", result["why"])
 
     def test_old_or_unrelated_action_is_not_blamed(self):
         for other in (entry("stop", A, A, ts=900), entry("stop", A, A, ts=5000), entry("deploy", "c", B, ts=1005)):
@@ -122,6 +121,11 @@ class HealthTest(unittest.TestCase):
         self.assertEqual(self.failed(temp_c=95), ["온도"])
         self.assertEqual(self.failed(mem_free_mb=200), ["메모리"])
         self.assertEqual(self.failed(run(release=B, mean_ms=12.0)), ["이전 버전(bbbbbbb)과 비교"])
+
+    def test_earlier_misses_are_mentioned(self):
+        """최근 45초만 보면 조금 전에 놓친 것을 모른다."""
+        self.assertIn("7장", explain_health(run(skipped_after_warmup=7))[0]["meaning"])
+        self.assertNotIn("그 전에는", explain_health(run(skipped_after_warmup=3, recent_skipped=3))[0]["meaning"])
 
     def test_small_difference_is_not_slower(self):
         self.assertEqual(self.failed(run(release=B, mean_ms=15.5)), [])

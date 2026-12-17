@@ -19,10 +19,13 @@ async function call(path, options) {
 const post = (path, body) => call(path, { method: "POST", headers: { "X-Ops": "1" }, body: body && JSON.stringify(body) });
 
 export const loadState = () => call("/api/state");
+export const loadRun = run => call("/api/run/" + run);
 export const loadBoard = () => call("/api/board");
 export const loadJob = () => call("/api/job");
 export const startAction = action => post("/api/do/" + action);
 export const startModeChange = (mode, password) => post("/api/mode", { mode, password });
+export const prepareQuestion = run => call("/api/ask/" + run);
+export const askInTerminal = (tool, run, text) => post("/api/ask", { tool, run, text });
 export const openLab = () => post("/api/open-lab");
 export const logAddress = run => "/api/log/" + run;
 
