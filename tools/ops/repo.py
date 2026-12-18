@@ -6,16 +6,16 @@ import functools
 import json
 import os
 import subprocess
-import sys
 import threading
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parent.parent.parent
-sys.path.insert(0, str(REPO / "tools/bench_app"))  # 보드 주소와 오류를 실험 앱과 같이 쓴다
+import paths
+from errors import BoardError
 
-from board import NO_WINDOW, BoardError
-
+REPO = paths.CODE
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 DEPLOYED = "robot"  # 이 폴더만 보드로 간다
+APP_PATHS = ("tools", "docs/FAQ.md")  # 이 앱의 코드와 앱이 보여 주는 글. 이것이 바뀌어야 앱 업데이트를 알린다
 MAIN = "origin/main"
 HOME = "https://github.com/largeblueberry/JetsonNavPrep"  # 의견을 받는 곳. 복사해 간 저장소에서도 여기로 모은다
 FETCH_SECONDS = 8
@@ -193,7 +193,10 @@ def main_version():
 
 
 def find_update():
-    """main을 쓰는 사람에게만 알린다. 다른 브랜치에 있으면 개발하는 중이므로 건드리지 않는다."""
+    """main을 쓰는 사람에게만 알린다. 다른 브랜치에 있으면 개발하는 중이므로 건드리지 않는다.
+
+    new는 앱이 바뀐 커밋만이다(APP_PATHS). robot/만 바뀌었으면 앱을 다시 켤 일이 없다. 그 버전은 배포할 새 버전으로 보인다.
+    """
     nothing = {"new": [], "blocked": "", "checked": True}
     if not fetch():
         return {**nothing, "checked": False}  # 인터넷이 없을 때 "최신 버전입니다"라고 하지 않는다
@@ -205,7 +208,7 @@ def find_update():
             blocked = "이 노트북에서 고친 파일이 있어 자동으로 받지 않습니다. 고친 것을 커밋하거나 되돌린 뒤 다시 열어 주세요."
         elif not succeeds("merge-base", "--is-ancestor", "HEAD", MAIN):
             blocked = "이 노트북의 main에만 있는 커밋이 있어 자동으로 받지 않습니다."
-        return {"new": subjects(f"HEAD..{MAIN}"), "blocked": blocked, "number": main_version(), "mine": app_version()["number"], "checked": True}
+        return {"new": subjects(f"HEAD..{MAIN}", *APP_PATHS), "blocked": blocked, "number": main_version(), "mine": app_version()["number"], "checked": True}
     except BoardError:
         return nothing
 

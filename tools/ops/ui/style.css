@@ -103,6 +103,10 @@ header {
 }
 
 nav { background: var(--rail); color: var(--dim); border-right: 1px solid var(--line); }
+/* 첫 화면: 보드를 고르기 전이라 메뉴와 보드 정보는 뜻이 없다 */
+body.setup nav, body.setup #facts, body.setup #badge { visibility: hidden; }
+#setup { max-width: 640px; }
+#setup input { box-sizing: border-box; width: 100%; margin: 8px 0 4px; }
 nav ul {
   position: sticky;
   top: 56px;

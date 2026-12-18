@@ -2,10 +2,11 @@
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import boards
 import ops
 import board_side
 from board_side import good_versions, judge, parse_lines
@@ -219,13 +220,14 @@ class ChangeModeTest(unittest.TestCase):
     """비밀번호가 틀리면 프로그램을 건드리지 않는다."""
 
     def change(self, mode, error=None):
-        with patch.object(ops, "change_power_mode", side_effect=error) as change, \
-                patch.object(ops, "on_board", return_value=entry("mode", A)) as on_board:
-            try:
-                ops.change_mode("board", mode, "secret", lambda text: self.assertNotIn("secret", text))
-            except ops.BoardError:
-                pass
-        return change.called, on_board.called
+        board = MagicMock(spec=boards.Board)  # 보드 인터페이스만 흉내 낸다. 무엇을 불렀는지 기록한다
+        board.change_power_mode.side_effect = error
+        board.call.return_value = entry("mode", A)
+        try:
+            ops.Ops(board).change_mode(mode, "secret", lambda text: self.assertNotIn("secret", text))
+        except ops.BoardError:
+            pass
+        return board.change_power_mode.called, board.call.called
 
     def test_restart_only_after_the_mode_changed(self):
         self.assertEqual(self.change("25W"), (True, True))
@@ -251,11 +253,13 @@ class OtherBoardTest(unittest.TestCase):
 class ActTest(unittest.TestCase):
     def test_only_what_the_person_saw_is_deployed(self):
         target = {"commit": B, "subject": "방금 합친 것"}
-        with patch.object(ops, "fetch", return_value=True) as fetch, patch.object(ops, "latest", return_value=target), patch.object(ops, "deploy") as deploy:
+        board = ops.Ops(MagicMock(spec=boards.Board))
+        with patch.object(ops, "fetch", return_value=True) as fetch, patch.object(ops, "latest", return_value=target), \
+                patch.object(board, "deploy") as deploy:
             with self.assertRaisesRegex(ops.BoardError, "방금 합친 것"):
-                ops.act("board", "deploy", lambda text: None, A)
+                board.act("deploy", lambda text: None, A)
             deploy.assert_not_called()
-            ops.act("board", "deploy", lambda text: None, B)
+            board.act("deploy", lambda text: None, B)
             deploy.assert_called_once()
             self.assertEqual(fetch.call_count, 2)
 
@@ -263,20 +267,17 @@ class ActTest(unittest.TestCase):
         for error, unreachable in (("a@b: Permission denied (publickey).", False), ("Host key verification failed.", False),
                                    ("connect to host b port 22: Permission denied", True), ("Connection timed out", True)):
             result = type("Result", (), {"returncode": 255, "stderr": error.encode()})
-            with patch.object(ops.subprocess, "run", return_value=result), self.assertRaises(ops.BoardError) as raised:
-                ops.ssh("a@b", "true", None, 1)
+            with patch.object(boards.subprocess, "run", return_value=result), self.assertRaises(ops.BoardError) as raised:
+                boards.SshBoard("a@b").ssh("true", None, 1)
             self.assertIs(isinstance(raised.exception, ops.Unreachable), unreachable, error)
 
-
-if __name__ == "__main__":
-    unittest.main()
 
 
 class TerminalTest(unittest.TestCase):
     def test_terminal_can_ask_questions(self):
         """사람이 쓰는 창이다. BatchMode가 있으면 처음 보는 보드에서 yes를 물을 수 없다."""
         for use_wt in (True, False):
-            command = ops.terminal_command("me@192.168.0.10", use_wt)
+            command = boards.terminal_command("me@192.168.0.10", use_wt)
             self.assertEqual(command[-2:], ["ssh", "me@192.168.0.10"])
             self.assertNotIn("BatchMode=yes", command)
 
@@ -313,3 +314,7 @@ class AppVersionTest(unittest.TestCase):
         mine = {"number": "0.1.0", "commit": "aaaaaaa"}
         self.assertEqual(ops.app_label({"number": "0.1.0", "commit": "bbbbbbbbbb"}, mine), "0.1.0 (bbbbbbb)")
         self.assertEqual(ops.app_label({"number": "0.1.2", "commit": "bbbbbbb"}, mine), "0.1.2")
+
+
+if __name__ == "__main__":
+    unittest.main()

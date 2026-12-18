@@ -34,6 +34,22 @@
   </div>
   <div id="job" role="status" hidden></div>
 
+  <section id="setup" hidden>
+    <h1>Jetson Ops</h1>
+    <p class="dim">어떻게 시작할지 골라 주세요.</p>
+    <div class="panel choice">
+      <div><p><strong>예시로 둘러보기</strong></p><p class="small dim">보드 없이 지어낸 값으로 화면을 봅니다. 다음에 켜면 다시 묻습니다.</p></div>
+      <button id="setup-demo">둘러보기</button>
+    </div>
+    <form id="setup-form" class="panel choice">
+      <div><label for="setup-address"><strong>내 보드 연결하기</strong></label>
+        <p class="small dim">보드의 계정과 주소를 적어 주세요. 예: jetson@192.168.0.10</p>
+        <input id="setup-address" autocomplete="off" spellcheck="false" placeholder="계정@주소" required>
+        <p id="setup-result" class="small bad" role="status"></p></div>
+      <button id="setup-connect" class="main">연결하기</button>
+    </form>
+  </section>
+
   <section id="trouble">
     <h1 id="trouble-title" role="status">보드를 확인하는 중입니다</h1>
     <p id="lost" hidden></p>

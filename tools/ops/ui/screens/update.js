@@ -7,7 +7,6 @@ let restarting = false, checkedAt = 0, onChecked;
 
 /** 다시 켜지는 동안 "꺼졌습니다"라고 알리지 않게 한다. */
 export const isRestarting = () => restarting;
-export const markRestarting = () => { restarting = true; };
 
 export function listen(whenChecked) {
   onChecked = whenChecked;

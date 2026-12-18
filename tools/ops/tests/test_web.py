@@ -49,62 +49,98 @@ class OpenPagesTest(unittest.TestCase):
 
 
 
-class AddressTest(unittest.TestCase):
-    """주소를 잘못 적었을 때 앱 안에서 고칠 수 있어야 한다. 실제 주소 파일은 건드리지 않는다."""
+class SessionTest(unittest.TestCase):
+    """첫 화면, 예시, 내 보드 사이를 프로그램을 다시 켜지 않고 옮긴다. 진짜 보드와 실제 설정 파일은 쓰지 않는다."""
 
     def setUp(self):
+        import os
+        import tempfile
         import threading
-        from unittest.mock import patch
-        self.saved, self.restarted = [], []
-        patcher = patch.object(web, "save_address", self.fake_save)
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        from unittest.mock import MagicMock, patch
+
+        import boards
+        import session
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        import store
+        for patcher in (patch.dict(os.environ, {"JETSON_OPS_DATA": folder.name}), patch.object(store, "legacy_files", lambda: [])):
+            patcher.start()  # 실제 설정과 저장소의 예전 주소 파일을 읽지도 쓰지도 않는다
+            self.addCleanup(patcher.stop)
+        self.made, self.restarted = [], []
+
+        def make_board(address):
+            board = MagicMock(spec=boards.Board)
+            board.name, board.demo = address, False
+            self.made.append(address)
+            return board
+
+        def make_demo(scene):
+            board = MagicMock(spec=boards.Board)
+            board.name, board.demo = "예시 보드", True
+            return board
+
+        self.session = session.Session(make_board=make_board, make_demo=make_demo)
+        self.job = web.Job()
         self.server = web.Server(("127.0.0.1", 0), None)
         port = self.server.server_port
-        self.server.RequestHandlerClass = web.make_handler("old@192.168.0.1", port, web.Job(), web.OpenPages(), lambda: self.restarted.append(1))
+        self.server.RequestHandlerClass = web.make_handler(self.session, port, self.job, web.OpenPages(), lambda: self.restarted.append(1))
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
-        self.url = f"http://127.0.0.1:{port}/api/address"
+        self.base = f"http://127.0.0.1:{port}"
 
-    def fake_save(self, address):
-        from board import BoardError
-        if address.startswith("-") or "@" not in address:
-            raise BoardError("주소는 '계정@주소' 형식으로 적어 주세요.")
-        self.saved.append(address)
-
-    def post(self, body, header=True):
+    def request(self, path, body=None, header=True):
         import json
         import urllib.error
         import urllib.request
-        request = urllib.request.Request(self.url, json.dumps(body).encode(), {"X-Ops": "1"} if header else {}, method="POST")
+        data = None if body is None else json.dumps(body).encode()
+        request = urllib.request.Request(self.base + path, data, {"X-Ops": "1"} if header else {}, method="GET" if body is None else "POST")
         try:
-            return urllib.request.urlopen(request).status
+            with urllib.request.urlopen(request) as response:
+                return response.status, json.load(response)
         except urllib.error.HTTPError as error:
-            return error.code
+            return error.code, json.load(error)
 
-    def test_new_address_is_saved_and_the_app_restarts(self):
-        self.assertEqual(self.post({"address": " me@192.168.0.11 "}), 202)
-        self.assertEqual(self.saved, ["me@192.168.0.11"])
+    def test_first_screen_has_no_board(self):
+        status, body = self.request("/api/state")
+        self.assertEqual((status, body["setup"]), (409, True), "화면은 이 답을 받으면 첫 화면을 보여 준다")
+        self.assertEqual(self.request("/api/session")[1]["mode"], "setup")
+
+    def test_demo_and_back_without_restart(self):
+        self.assertEqual(self.request("/api/session", {"mode": "demo"})[1]["mode"], "demo")
+        self.assertEqual(self.session.current()[0], "demo")
+        self.assertEqual(self.request("/api/session", {"mode": "setup"})[1]["mode"], "setup")
+        self.assertEqual(self.restarted, [], "화면을 바꾸려고 프로그램을 다시 켜지 않는다")
+
+    def test_new_address_is_saved_and_used_at_once(self):
+        import store
+        status, body = self.request("/api/session", {"mode": "board", "address": " me@192.168.0.11 "})
+        self.assertEqual((status, body["mode"], body["board"]), (200, "board", "me@192.168.0.11"))
+        self.assertEqual(store.load_address(), "me@192.168.0.11")
+        self.assertEqual(self.made, ["me@192.168.0.11"])
+        self.assertEqual(self.restarted, [])
+
+    def test_wrong_address_changes_nothing(self):
+        import store
+        self.request("/api/session", {"mode": "demo"})
+        self.assertEqual(self.request("/api/session", {"mode": "board", "address": "-oProxyCommand=x"})[0], 400)
+        self.assertEqual(self.request("/api/session", {"mode": "board", "address": "me@192.168.0.11"}, header=False)[0], 403,
+                         "다른 웹사이트는 바꿀 수 없다")
+        self.assertEqual((self.session.current()[0], store.load_address(), self.made), ("demo", "", []))
+
+    def test_session_switch_clears_finished_job(self):
+        """옛 보드에서 끝난 배포 결과가 새 보드로 바꾼 뒤 새로고침 때 뜨면 안 된다."""
         import time
-        for _ in range(50):  # 답을 보낸 뒤에 다시 켠다. 화면이 답을 받기 전에 꺼지면 안 되기 때문이다
-            if self.restarted:
+        self.request("/api/session", {"mode": "demo"})
+        self.job.start(lambda say: {"action": "stop", "commit": "a" * 10, "ok": True})
+        for _ in range(50):
+            if not self.job.read()["running"]:
                 break
             time.sleep(0.02)
-        self.assertEqual(self.restarted, [1])
-
-    def test_back_to_first_screen(self):
-        import os
-        self.url = self.url.replace("/api/address", "/api/first-screen")
-        self.addCleanup(os.environ.pop, web.FIRST_SCREEN, None)
-        self.assertEqual(self.post({}), 202)
-        self.assertEqual(os.environ.get(web.FIRST_SCREEN), "1", "다시 켜지는 프로그램이 이어받는다")
-
-    def test_wrong_address_is_refused_without_restart(self):
-        self.assertEqual(self.post({"address": "-oProxyCommand=x"}), 400)
-        self.assertEqual(self.post({"address": "me@192.168.0.11"}, header=False), 403, "다른 웹사이트는 바꿀 수 없다")
-        self.assertEqual((self.saved, self.restarted), ([], []))
-
+        self.assertEqual(self.request("/api/job")[1]["ok"], True)
+        self.request("/api/session", {"mode": "board", "address": "me@192.168.0.11"})
+        job = self.request("/api/job")[1]
+        self.assertEqual((job["ok"], job["message"]), (None, ""))
 
 
 class BundledPythonTest(unittest.TestCase):

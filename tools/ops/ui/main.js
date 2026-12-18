@@ -11,21 +11,27 @@ import * as runScreen from "./screens/run.js";
 import * as runsScreen from "./screens/runs.js";
 import * as statusScreen from "./screens/status.js";
 import * as settingsScreen from "./screens/settings.js";
+import * as setupScreen from "./screens/setup.js";
 import * as updateBanner from "./screens/update.js";
 
 const SCREENS = ["status", "board", "runs", "run", "measure", "help", "settings"];  // run은 "#run/실행번호"로 열고 메뉴에는 없다
 const app = {
+  session: null,  // 무엇을 보고 있나: { mode: "setup" | "demo" | "board" }. setup이면 첫 화면만 보인다
   state: null,    // 프로그램이 어떤가. 자주 읽는다
   board: null,    // 무엇이 깔려 있나. 약 1.5초 걸려서 필요할 때만 읽는다
   offline: null,  // 상태를 읽지 못한 이유 { title, detail }
   openedRun: null,  // 자세히 보고 있는 실행의 번호
   busy: false,    // 배포처럼 오래 걸리는 일을 하는 중
 };
+let sessionVersion = 0;  // 세션이 바뀔 때마다 올라간다. 바꾸기 전에 보낸 느린 응답을 버리는 데 쓴다
 
 // --- 그리기 ---
 
+const choosing = () => app.session?.mode === "setup";
+
 function draw() {
   const { state, offline, busy } = app;
+  document.body.classList.toggle("setup", choosing());
   header.draw(app);
   if (state && !offline) {
     statusScreen.draw(state, busy);
@@ -33,7 +39,7 @@ function draw() {
     runsScreen.draw(state);
     measureScreen.draw(state, busy);
   }
-  if (offline) {
+  if (offline && !choosing()) {
     $("trouble-title").textContent = offline.title;
     $("trouble-title").className = "bad";
     $("trouble-detail").textContent = offline.detail;
@@ -43,6 +49,12 @@ function draw() {
 
 /** 주소의 # 뒤가 지금 화면이다. 창 제목은 바꾸지 않는다. web.py가 제목으로 열린 창을 찾는다. */
 function showScreen() {
+  $("setup").hidden = !choosing();
+  if (choosing()) {
+    $("trouble").hidden = true;
+    for (const id of SCREENS) $(id).hidden = true;
+    return;
+  }
   const wanted = location.hash.slice(1).split("/")[0], current = SCREENS.includes(wanted) ? wanted : "status";
   const blocked = (Boolean(app.offline) || !app.state) && !["help", "settings"].includes(current);  // 보드가 안 될 때 도움말과 앱 버전이 가장 필요하다
   $("trouble").hidden = !blocked;
@@ -62,12 +74,31 @@ function drawJob(job) {
 // --- 읽기 ---
 
 async function refresh() {
+  const version = sessionVersion;
+  if (choosing()) {
+    try {
+      const current = await api.loadSession();
+      if (version === sessionVersion && current.mode !== "setup") sessionChanged(current);  // 다른 창에서 골랐다
+    } catch {
+      // 첫 화면 폴링 실패는 다음 차례에 다시 본다
+    }
+    return;
+  }
   const wasOffline = app.offline;
   try {
-    app.state = await api.loadState();
+    const state = await api.loadState();
+    if (version !== sessionVersion) return;  // 옛 보드의 느린 응답은 버린다
+    app.state = state;
     app.offline = null;
     connection.answered(app.state);
   } catch (error) {
+    if (version !== sessionVersion) return;
+    if (error.setup) {  // 다른 창에서 첫 화면으로 돌아갔다
+      app.session = { mode: "setup" };
+      app.state = null;
+      app.offline = null;
+      return draw();
+    }
     if (error.status === 503) connection.failed();  // 보드가 답하지 않을 때만. 다른 오류는 끊긴 것이 아니다
     // 예전 상태를 지금 상태처럼 보여 주지 않는다
     app.offline = error instanceof api.AppClosed
@@ -81,6 +112,7 @@ async function refresh() {
 
 let checking = false, checkAgain = false;
 async function refreshBoard() {
+  if (choosing()) return;
   if (checking) {
     checkAgain = true;  // 지금 읽는 값은 이미 옛것일 수 있다. 끝나면 한 번 더 읽는다
     return;
@@ -89,12 +121,17 @@ async function refreshBoard() {
   boardScreen.drawChecking(true);
   do {
     checkAgain = false;
+    if (choosing()) break;
+    const version = sessionVersion;
     try {
-      app.board = await api.loadBoard();
+      const report = await api.loadBoard();
+      if (version !== sessionVersion) continue;  // 옛 보드의 응답은 버린다
+      app.board = report;
       boardScreen.drawReport(app.board);
     } catch (error) {
+      if (version !== sessionVersion) continue;
       app.board = null;
-      boardScreen.drawFailure(error.message);
+      if (!error.setup) boardScreen.drawFailure(error.message);
     }
   } while (checkAgain);
   checking = false;
@@ -104,6 +141,7 @@ async function refreshBoard() {
 
 /** 주소가 가리키는 실행을 노트북으로 받아 분석한 결과를 보여 준다. */
 async function openRun() {
+  const version = sessionVersion;
   const [screen, id] = location.hash.slice(1).split("/");
   const run = screen === "run" && app.state?.runs.find(item => item.run === id);
   if (!run) {
@@ -115,9 +153,9 @@ async function openRun() {
   runScreen.drawLoading();
   try {
     const { report } = await api.loadRun(id);
-    if (app.openedRun === id) runScreen.draw(run, report);  // 그사이 다른 실행을 열었으면 버린다
+    if (app.openedRun === id && version === sessionVersion) runScreen.draw(run, report);  // 그사이 다른 실행이나 보드를 열었으면 버린다
   } catch (error) {
-    if (app.openedRun === id) runScreen.drawFailure(error.message);
+    if (app.openedRun === id && version === sessionVersion) runScreen.drawFailure(error.message);
   }
 }
 
@@ -172,6 +210,19 @@ async function changeMode(mode, password) {
   refreshBoard();  // 점검 결과도 새 모드로
 }
 
+/** 첫 화면, 예시, 내 보드 사이를 옮겼다. 옛 보드의 값은 버리고 새 보드로 다시 읽는다. */
+function sessionChanged(session) {
+  sessionVersion += 1;
+  Object.assign(app, { session, state: null, board: null, offline: null, openedRun: null });
+  $("job").hidden = true;
+  if (session.mode !== "setup") location.hash = "#status";
+  connection.reset();
+  draw();
+  settingsScreen.load();
+  refresh();
+  refreshBoard();
+}
+
 // --- 시작 ---
 
 statusScreen.listen(act);
@@ -179,9 +230,10 @@ boardScreen.listen({ onMode: changeMode, onRecheck: refreshBoard });
 runScreen.listen({ onAgain: openRun, onAsk: () => askScreen.open(app.openedRun) });
 askScreen.listen();
 measureScreen.listen(() => api.openLab().catch(refresh));
-header.listen();
+header.listen(sessionChanged);
+setupScreen.listen(sessionChanged);
 helpScreen.listen(() => app);
-settingsScreen.listen(() => app);
+settingsScreen.listen(() => app, sessionChanged);
 updateBanner.listen(() => { if (!app.busy) refresh(); });  // 배포할 버전도 새로 받은 main으로
 addEventListener("hashchange", () => {
   if (!app.busy) $("job").hidden = true;  // 끝난 일의 결과를 다른 화면까지 끌고 가지 않는다
@@ -198,8 +250,11 @@ document.addEventListener("visibilitychange", () => {
 });
 
 app.connection = api.stayConnected();  // 들고 있지 않으면 브라우저가 치울 수 있고, 그러면 web.py가 꺼진다
-follow();  // 새로 고쳐도 진행 중인 작업을 이어서 보여 준다
-refreshBoard();
+api.loadSession().then(session => {
+  app.session = session;
+  follow();  // 새로 고쳐도 진행 중인 작업을 이어서 보여 준다
+  refreshBoard();
+}, () => follow());
 (async function poll() {
   for (;;) {
     // 물어볼 때마다 보드의 CPU를 쓴다. 정상일 때는 덜 자주 묻는다

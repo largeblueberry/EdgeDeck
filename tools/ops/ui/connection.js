@@ -8,6 +8,13 @@ let answeredAt = null;  // 마지막으로 답한 때
 let failedAt = null;    // 답이 없는 것을 처음 안 때. 이어져 있으면 null
 const breaks = [];      // 이 창을 연 뒤 끊겼던 때, 새것부터
 
+/** 다른 보드로 바꿨다. 옛 보드의 끊김 기록은 새 보드와 상관없다. */
+export function reset() {
+  lastRun = answeredAt = failedAt = null;
+  breaks.length = 0;
+  draw();
+}
+
 export function answered(state) {
   const now = Date.now(), run = state.runs[0]?.live ? state.runs[0].run : null;
   if (failedAt !== null && answeredAt !== null) {

@@ -1,12 +1,14 @@
 // 설정: 이 앱의 버전과 새 버전, 보드 주소와 터미널. 보드에 연결되지 않아도 열린다.
-import { changeAddress, findUpdate, loadSettings, openTerminal, serverStarted } from "../api.js";
+import { changeSession, findUpdate, loadSettings, openTerminal } from "../api.js";
 import { $, pair, updateTitle } from "../parts.js";
-import { show as showUpdate, waitForRestart } from "./update.js";
+import { show as showUpdate } from "./update.js";
 
-let readApp, settings = null;
+let readApp, onSessionChanged, settings = null;
 
-export function listen(getApp) {
+/** onChanged(session): 주소를 바꾸면 새 보드로 화면을 다시 읽는다. */
+export function listen(getApp, onChanged) {
   readApp = getApp;
+  onSessionChanged = onChanged;
   $("update-check").addEventListener("click", checkUpdate);
   $("terminal").addEventListener("click", startTerminal);
   $("address-form").addEventListener("submit", saveAddress);
@@ -14,7 +16,9 @@ export function listen(getApp) {
   load();
 }
 
-async function load() {
+/** 세션이 바뀌면 주소 칸과 보드 정보를 새로 읽는다. */
+export async function load() {
+  $("address-result").textContent = "";
   try {
     settings = await loadSettings();
   } catch {
@@ -30,9 +34,9 @@ function draw() {
     pair("버전", app ? `${app.number} (${app.commit})` : "모름"),
     pair("받는 곳", !app ? "모름" : app.branch === "main" ? "main (나눠 주는 버전)" : `${app.branch} 브랜치 (개발용, 자동 업데이트 안 함)`),
   );
-  const demo = readApp().state?.demo;
+  const demo = settings?.mode === "demo" || readApp().session?.mode === "demo";
   $("board-facts").replaceChildren(pair("주소", demo ? "예시 보드 (연결 안 함)" : settings?.address || "모름"));
-  if (!$("address").value && !demo) $("address").value = settings?.address || "";
+  if (document.activeElement !== $("address")) $("address").value = demo ? "" : settings?.address || "";
   $("terminal").disabled = !settings || demo;
   $("terminal-about").textContent = demo ? "예시 화면에서는 열 수 없습니다."
     : `${settings?.terminal ?? "터미널"} 창에서 보드에 접속합니다. 창을 닫아도 보드 프로그램에는 영향이 없습니다.`;
@@ -43,14 +47,14 @@ async function saveAddress(event) {
   const address = $("address").value.trim();
   $("address-save").disabled = true;
   $("address-result").className = "small";
-  $("address-result").textContent = "저장하고 다시 켜는 중입니다.";
+  $("address-result").textContent = "저장하는 중입니다.";
   try {
-    const before = await serverStarted();
-    await changeAddress(address);
-    if (!(await waitForRestart(before))) $("address-result").textContent = "저장했습니다. 이 창을 닫고 Jetson Ops를 다시 열어 주세요.";
+    onSessionChanged(await changeSession("board", address));
+    $("address-result").textContent = `${address}(으)로 바꿨습니다.`;
   } catch (error) {
     $("address-result").className = "small bad";
     $("address-result").textContent = error.message || "바꾸지 못했습니다.";
+  } finally {
     $("address-save").disabled = false;
   }
 }

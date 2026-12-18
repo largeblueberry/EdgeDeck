@@ -11,7 +11,8 @@ async function call(path, options) {
     throw new AppClosed();
   }
   const body = await response.json();
-  if (!response.ok) throw Object.assign(new Error(body.error), { status: response.status });
+  // setup: 아직 보드를 고르지 않았다(첫 화면). 보드에 연결하지 못한 것과 다르다
+  if (!response.ok) throw Object.assign(new Error(body.error), { status: response.status, setup: Boolean(body.setup) });
   return body;
 }
 
@@ -34,10 +35,10 @@ export const askInTerminal = (tool, run, text) => post("/api/ask", { tool, run, 
 export const openLab = () => post("/api/open-lab");
 export const loadSettings = () => call("/api/settings");
 export const openTerminal = () => post("/api/terminal");
-export const changeAddress = address => post("/api/address", { address });
-export const backToFirstScreen = () => post("/api/first-screen");
-/** 지금 이 주소에서 답하는 프로그램의 이름. 첫 화면이면 "jetson-ops-start". 꺼져 있으면 null. */
-export const appName = () => call("/api/name").then(body => body.name, () => null);
+/** 지금 무엇을 보고 있나: { mode: "setup" | "demo" | "board", board, address } */
+export const loadSession = () => call("/api/session");
+/** 첫 화면, 예시, 내 보드 사이를 옮긴다. 프로그램은 다시 켜지지 않는다. address는 mode가 "board"일 때만. */
+export const changeSession = (mode, address = "") => post("/api/session", { mode, address });
 export const logAddress = run => "/api/log/" + run;
 
 /** 이 연결이 끊기면 web.py는 화면이 닫힌 것으로 알고 꺼진다. */

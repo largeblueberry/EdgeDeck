@@ -9,7 +9,12 @@
   runtime\python\   Python 3.14.11 (python.org의 전체 zip. tkinter가 있어 Jetson 실험실도 돈다)
   runtime\git\      MinGit 2.56.1 (업데이트와 배포에 쓴다)
   app\              GitHub main을 git clone한 것. 앱이 여기서 스스로 업데이트한다
+
+%LOCALAPPDATA%\Jetson Ops\     사용자 데이터: 보드 주소, 측정 결과, 보고서. 설치·업데이트·지우기가 건드리지 않는다
 ```
+
+- 다시 설치하면 설치 폴더를 통째로 바꿉니다. 0.1.x는 앱 폴더 안에 데이터를 두었습니다. 그 데이터는 지우기 전에 데이터 폴더로 복사하고, 복사하지 못하면 아무것도 지우지 않고 멈춥니다(`jetson-ops.iss`의 `PrepareToInstall`)
+- 시험할 때는 `/DataDir=폴더`로 데이터 폴더를 바꿀 수 있습니다. 앱은 `JETSON_OPS_DATA` 환경 변수로 같은 폴더를 보게 합니다
 
 - `runtime\python\python314._pth`가 PC에 설치된 Python을 보지 못하게 막습니다. 이 파일이 없으면 PC의 Python 파일을 몰래 빌려 쓰고, 그래도 시험은 통과해서 알아채기 어렵습니다
 - `launch.pyw`가 `runtime\git\cmd`를 PATH 맨 앞에 둡니다. `ssh`는 Windows에 들어 있는 것을 씁니다
