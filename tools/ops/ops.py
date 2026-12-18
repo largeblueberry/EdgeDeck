@@ -310,14 +310,14 @@ def main():
     try:
         if args.board:
             save_address(args.board)
-        address = load_address()
-        if not address:
-            raise BoardError("보드 주소가 없습니다. --board 계정@주소를 붙여 주세요.")
         if args.command == "web":
             from session import Session
             from web import serve
-            serve(Session.for_board(address), args.port)
+            serve(Session.from_settings(), args.port)
             return 0
+        address = load_address()
+        if not address:
+            raise BoardError("보드 주소가 없습니다. --board 계정@주소를 붙여 주세요.")
         ops = Ops(SshBoard(address))
         if args.command == "status":
             print_state(ops.read_state())

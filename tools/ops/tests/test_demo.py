@@ -56,7 +56,7 @@ class DemoTest(unittest.TestCase):
         board.change_mode("MAXN_SUPER", "아무 값", lambda text: None)
         self.assertEqual(board.read_state()["power_mode"], "MAXN_SUPER")
         board.act("stop", lambda text: None)
-        self.assertEqual(board.read_state()["title"], "사람이 멈췄습니다")
+        self.assertEqual(board.read_state()["title"], "정상 종료되었습니다")
         board.act("start", lambda text: None)
         self.assertTrue(board.read_state()["running"])
 
