@@ -90,8 +90,30 @@ def explain_run(run, history):
     if any(signal in system for signal in ("/SEGV", "/ABRT", "/BUS", "/ILL")):
         return result("bad", "프로그램이 깨져서 꺼졌습니다", "Python 오류가 아니라 시스템 신호로 끝났습니다. 어디서 났는지는 기록에 없습니다.", RESTART)
     if not run["same_boot"] and run["boot_ended_cleanly"] is False:
-        return result("bad", "보드가 종료 기록 없이 꺼졌습니다", "프로그램과 보드의 기록이 모두 도중에 끊겼습니다. 정상 종료가 아닙니다.", RESTART)
+        return power_cut(run, result)
     return result("bad", "갑자기 꺼졌습니다", "이유는 기록에 없습니다.", RESTART)
+
+
+def power_cut(run, result):
+    """프로그램과 보드의 기록이 함께 끊긴 경우. 플러그를 뽑은 것과 잭이 빠진 것은 기록으로 구분되지 않는다.
+
+    일부러 뽑은 날도 있어서 고장(bad)으로 표시하지 않는다. 되돌리기는 권하지 않는다. 전원 문제는 버전과 상관없다.
+    """
+    temp, memory = run.get("temp_c"), run.get("mem_free_mb")
+    limit = heat_limit(run.get("gpu_mhz") is not None)[0]
+    evidence = []
+    if temp is not None:
+        evidence.append(f"꺼지기 직전 약 45초의 최고 온도: {temp:.0f} °C ({limit} °C부터 주의)")
+    if memory is not None:
+        evidence.append(f"꺼지기 직전 약 45초의 최소 남은 메모리: {memory / 1024:.1f} GB ({LOW_MEMORY_MB} MB 아래면 위험)")
+    why = "플러그를 뽑았거나 전원 잭이 빠진 것으로 보입니다. 프로그램과 보드의 기록이 함께 끊겼습니다."
+    if temp is not None and memory is not None:
+        if temp < limit and memory >= LOW_MEMORY_MB:
+            why += " 과열이나 메모리 부족은 아니었습니다."
+        else:
+            why += " 다만 꺼지기 직전 " + ("온도가 높았습니다." if temp >= limit else "메모리가 거의 없었습니다.")
+    todo = "일부러 뽑은 게 아니면 전원 잭과 어댑터를 확인하세요. 뽑기 전에 보드를 먼저 종료하면 정상 종료로 기록됩니다."
+    return result("idle", "전원이 끊겨 꺼졌습니다", why, todo, evidence=evidence)
 
 
 # --- 지금 잘 돌고 있나 ---

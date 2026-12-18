@@ -113,6 +113,24 @@ class WhyItEndedTest(unittest.TestCase):
         for result in (self.why(), self.why(last_event="stop", reason="SIGTERM")):
             self.assertIn("기록에 없습니다", result["why"])
 
+    def test_power_cut_does_not_suggest_going_back(self):
+        """전원이 끊긴 것은 버전과 상관없다. 2026-12-17 플러그를 뽑았을 때의 실제 기록과 같은 모양."""
+        result = self.why(same_boot=False, boot_ended_cleanly=False, last_event="alive")
+        self.assertEqual(result["level"], "idle")  # 일부러 뽑은 날도 있다
+        self.assertNotIn("되돌리", result["todo"])
+        self.assertIn("전원 잭", result["todo"])
+        self.assertIn("과열이나 메모리 부족은 아니었습니다", result["why"])
+        self.assertEqual(len(result["evidence"]), 2)
+
+    def test_power_cut_says_what_was_wrong_before_it(self):
+        self.assertIn("온도가 높았", self.why(same_boot=False, boot_ended_cleanly=False, temp_c=95.0)["why"])
+        self.assertIn("메모리가 거의", self.why(same_boot=False, boot_ended_cleanly=False, mem_free_mb=200)["why"])
+
+    def test_power_cut_without_numbers_claims_nothing(self):
+        result = self.why(same_boot=False, boot_ended_cleanly=False, temp_c=None, mem_free_mb=None)
+        self.assertNotIn("아니었습니다", result["why"])
+        self.assertEqual(result["evidence"], [])
+
     def test_old_or_unrelated_action_is_not_blamed(self):
         for other in (entry("stop", A, A, ts=900), entry("stop", A, A, ts=5000), entry("deploy", "c", B, ts=1005)):
             self.assertIn("이 앱이 아닌", self.why(other, last_event="stop", reason="SIGTERM")["title"])
