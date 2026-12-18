@@ -138,11 +138,25 @@ def read_history():
     return parse_lines(HISTORY.read_text(encoding="utf-8")) if HISTORY.exists() else []
 
 
-def record(action, commit, before, ok, reason=None, restored=None, mode=None, versions=None):
+def deployed_apps(history):
+    """정상 배포에 쓴 앱. 커밋마다 마지막 하나만, 오래된 것부터. 기록 전체에서 찾는다.
+    화면에 보내는 기록은 최근 20줄이라 멈추기와 시작을 여러 번 하면 새 앱으로 배포한 줄이 밀려난다."""
+    apps = {}
+    for entry in history:
+        if entry["action"] == "deploy" and entry["ok"] and entry.get("app"):
+            apps.pop(entry["app"].get("commit"), None)
+            apps[entry["app"].get("commit")] = entry["app"]
+    return list(apps.values())
+
+
+def record(action, commit, before, ok, reason=None, restored=None, mode=None, versions=None, app=None):
+    """app은 배포한 노트북의 앱 버전({"number", "commit"}). 다른 노트북이 자기 앱이 더 오래됐는지 알 수 있다."""
     entry = {"ts": round(time.time(), 3), "boot": BOOT_ID.read_text().split("-")[0], "action": action, "commit": commit,
              "before": before, "ok": ok, "reason": reason, "restored": restored, "mode": mode}
     if versions:
         entry["versions"] = versions
+    if app:
+        entry["app"] = app
     with open(HISTORY, "a", encoding="utf-8") as file:
         file.write(json.dumps(entry, ensure_ascii=False) + "\n")
         file.flush()
@@ -214,7 +228,7 @@ def remove_old_releases():
 
 # --- 명령 ---
 
-def activate(action, commit, mode=None, versions=None):
+def activate(action, commit, mode=None, versions=None, app=None):
     if is_measuring():  # 배포, 시작, 되돌리기 모두 여기를 지난다
         raise RuntimeError("성능 측정이 돌고 있어 시작하지 않음. 측정이 끝난 뒤 다시 시도")
     before, was_running = current_version(), is_running()
@@ -235,7 +249,7 @@ def activate(action, commit, mode=None, versions=None):
                 restored = before
         elif before is None:
             CURRENT.unlink(missing_ok=True)
-    entry = record(action, commit, before, ok=reason is None, reason=reason, restored=restored, mode=mode, versions=versions)
+    entry = record(action, commit, before, ok=reason is None, reason=reason, restored=restored, mode=mode, versions=versions, app=app)
     remove_old_releases()
     return entry
 
@@ -275,7 +289,7 @@ def preflight(engine=None):
     file = engine and MODELS / engine
     found = bool(engine) and file.is_file()
     return {"engine": engine and {"found": found, "path": f"~/robot/shared/models/{engine}", "tensorrt": engine_version(file) if found else None},
-            "linger": linger.stdout.strip() == "yes", "measuring": is_measuring(),
+            "linger": linger.stdout.strip() == "yes", "measuring": is_measuring(), "apps": deployed_apps(read_history()),
             "good": good and {"ts": good["ts"], "commit": good["commit"], "versions": good["versions"]},
             "releases": sorted(folder.name for folder in RELEASES.glob("[!.]*"))}
 
@@ -369,11 +383,12 @@ def read_runs():
 def status():
     state, running = service_state(), is_running()
     since = int(state.get("ActiveEnterTimestampMonotonic") or 0) / 1e6
-    runs = read_runs()
+    runs, history = read_runs(), read_history()
     return {"current": current_version(), "running": running, "power_mode": power_mode(), "power_modes": list(power_modes()), "jetson": Path("/etc/nv_tegra_release").exists(), "result": state.get("Result"),
             "running_seconds": round(time.monotonic() - since, 1) if running else None,
             "rollback_to": rollback_target(), "runs": runs,
-            "history": [{key: value for key, value in entry.items() if key != "versions"} for entry in read_history()[-20:]]}
+            "history": [{key: value for key, value in entry.items() if key != "versions"} for entry in history[-20:]],
+            "apps": deployed_apps(history)}
 
 
 def main():
@@ -391,8 +406,8 @@ def main():
                 except BlockingIOError:
                     raise RuntimeError("다른 사람이 배포하는 중") from None
                 if command == "deploy":
-                    commit, versions = arguments
-                    result = activate("deploy", commit, versions=json.loads(versions))
+                    commit, versions, *app = arguments  # 앱 버전은 0.1.0부터 보낸다
+                    result = activate("deploy", commit, versions=json.loads(versions), app=json.loads(app[0]) if app else None)
                 else:
                     result = {"rollback": rollback, "start": start, "stop": stop, "mode": mode_changed}[command](*arguments)
     except RuntimeError as error:

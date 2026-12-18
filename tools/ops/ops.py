@@ -22,7 +22,7 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from repo import REPO, changes, describe, fetch, is_trial, latest, pack, read_about, read_program, trial  # board보다 먼저: 여기서 경로를 더한다
+from repo import REPO, app_version, changes, describe, fetch, is_newer_app, is_trial, latest, pack, read_about, read_program, trial, version_tuple  # board보다 먼저: 여기서 경로를 더한다
 from board import NO_WINDOW, SSH_OPTIONS, BoardError, change_power_mode, load_address, save_address
 import handoff
 from analyze import analyze
@@ -75,7 +75,11 @@ def ssh(address, command, stdin, timeout):
 
 
 def on_board(address, *arguments, script=BOARD_SIDE, timeout=90):
-    """스크립트를 보내 실행하고 JSON 결과를 받는다. 보드에 미리 설치할 것이 없고 버전이 어긋나지 않는다."""
+    """스크립트를 보내 실행하고 JSON 결과를 받는다. 보드에 미리 설치할 것이 없다.
+
+    보드에서 도는 것은 이 노트북의 스크립트다. 노트북마다 앱 버전이 다를 수 있어서 배포에는 앱 버전을 남기고
+    robot/program.json의 min_app을 확인한다(check_app).
+    """
     result = ssh(address, shlex.join(["python3", "-", *arguments]), script.read_bytes(), timeout)
     try:
         data = json.loads(result.stdout)
@@ -104,6 +108,7 @@ def read_state(address):
         if not entry["ok"]:
             entry["meaning"], entry["todo"] = explain_reason(entry["reason"])
     target = latest()
+    mine = app_version()
     back = status["rollback_to"]
     # 되돌아갈 버전이 전에 왜 끝났는지. 고장으로 끝난 버전이면 화면이 미리 알린다
     warning = next((run["ended"]["title"] for run in runs
@@ -113,6 +118,7 @@ def read_state(address):
         "rollback_to": {**describe(back), "warning": warning} if back else None,
         "latest": target, "changes": changes(current, target["commit"]) if current and target else None,
         "runs": runs, "history": history[::-1],
+        "app": {"number": mine["number"], "commit": mine["commit"]}, "newer_app": newer_app(status.get("apps", []), mine),
     }
 
 
@@ -135,7 +141,7 @@ def read_board(address, commit=None):
     if report["jetson"] and ready["engine"]:
         report["checks"].append(check_engine(ready["engine"], tensorrt))
     report["checks"].append(check_linger(ready["linger"]))
-    _board = {**report, "measuring": ready["measuring"], "releases": ready["releases"],
+    _board = {**report, "measuring": ready["measuring"], "releases": ready["releases"], "apps": ready.get("apps", []),
               "good": ready["good"], "changes": find_changes(ready["good"], report["versions"])}
     return _board
 
@@ -216,6 +222,8 @@ def deploy(address, say, target):
     if not target:
         raise BoardError("배포할 버전을 찾지 못했습니다. 저장소를 git clone으로 받았는지 확인하세요.")
     commit = target["commit"]
+    app = app_version()
+    check_app(read_program(commit).get("min_app"), app["number"])
     say("보드를 점검하는 중")
     report = read_board(address, commit)
     failed = [item for item in report["checks"] if not item["ok"]]
@@ -224,6 +232,9 @@ def deploy(address, say, target):
             say(f"참고: {item['name']}: {item['value']}. {item['fix']}")
     if report["changes"]:
         say("참고: 마지막으로 정상 배포한 뒤 바뀐 것: " + changes_text(report["changes"]))
+    newer = newer_app(report["apps"], app)
+    if newer:  # 화면은 누르기 전에 물었다. 명령으로 배포할 때는 여기서만 알 수 있다
+        say(f"참고: 이 보드는 더 새 앱({app_label(newer, app)})으로 배포된 적이 있습니다. 앱을 업데이트하는 것이 좋습니다.")
     problems = [f"{item['name']}: {item['value']}. {item['fix']}" for item in failed if item["blocks_deploy"]]
     if report["measuring"]:
         problems.append("성능 측정이 돌고 있습니다. 끝난 뒤 다시 누르세요.")
@@ -239,7 +250,39 @@ def deploy(address, say, target):
             raise BoardError("보내지 못했습니다. 돌던 버전은 그대로입니다.\n" + result.stderr.decode("utf-8", "replace").strip())
 
     say("버전을 바꾸고 정상인지 확인하는 중")
-    return on_board(address, "deploy", commit, json.dumps({item["name"]: item["value"] for item in report["versions"]}))
+    return on_board(address, "deploy", commit, json.dumps({item["name"]: item["value"] for item in report["versions"]}),
+                    json.dumps({"number": app["number"], "commit": app["full"]}))
+
+
+def app_label(app, mine):
+    """번호가 같으면 커밋을 붙인다. "더 새 앱(0.1.0), 내 앱은 0.1.0"은 틀린 말처럼 보인다."""
+    return f"{app['number']} ({app['commit'][:7]})" if app["number"] == mine["number"] else app["number"]
+
+
+def check_app(min_app, mine):
+    """로봇 코드가 더 새 앱을 요구하면 배포하지 않는다(robot/program.json의 min_app).
+
+    배포 과정(board_side.py)은 이 노트북의 것이 보드에서 돈다. 배포 방식이 바뀐 로봇 코드를 오래된 앱이 올리면
+    새 검사가 빠지거나 보드가 어중간하게 남는다. 멈추기, 되돌리기, 다시 시작은 이 검사를 거치지 않는다.
+    """
+    if not min_app:
+        return
+    have = version_tuple(mine)
+    if not have or have < version_tuple(min_app):
+        raise BoardError(f"이 로봇 코드는 앱 {min_app} 이상이 필요합니다. 내 앱은 {mine}입니다.\n"
+                         "설정에서 새 버전을 받은 뒤 다시 배포하세요. 보드는 바꾸지 않았습니다.")
+
+
+def newer_app(apps, mine):
+    """이 보드에 정상 배포한 앱(board_side.deployed_apps, 오래된 것부터) 중 내 것보다 새것.
+
+    여럿이면 번호가 가장 높은 것, 번호가 같으면 나중에 배포한 것. 마지막 한 줄만 보면 누군가 오래된 앱으로
+    배포했을 때 알림이 사라진다. 15초마다 부르므로 커밋마다 git을 한 번만 띄운다.
+    """
+    unique = list({app.get("commit"): app for app in apps}.values())
+    newer = [(index, app) for index, app in enumerate(unique) if is_newer_app(app, mine)]
+    found = max(newer, key=lambda item: (version_tuple(item[1].get("number")) or (), item[0]), default=(None, None))[1]
+    return found and {"number": found.get("number"), "commit": str(found.get("commit"))[:7]}
 
 
 def act(address, action, say, seen=None):

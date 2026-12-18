@@ -84,15 +84,18 @@ def read_program(commit):
     """그 버전의 프로그램이 무엇을 필요로 하는지(robot/program.json)."""
     try:
         wanted = json.loads(git("show", f"{commit}:{DEPLOYED}/program.json"))
-        needs, engine = wanted.get("needs", []), wanted.get("engine")
+        needs, engine, min_app = wanted.get("needs", []), wanted.get("engine"), wanted.get("min_app")
         # 엔진은 폴더 없이 이름만 적는다. 보드의 다른 파일을 가리키지 못하게 한다
         if not isinstance(needs, list) or engine is not None and Path(engine).name != engine:
             raise ValueError
-        return {"needs": [str(name) for name in needs], "engine": engine}
+        if min_app is not None and not version_tuple(min_app):
+            raise ValueError
+        return {"needs": [str(name) for name in needs], "engine": engine, "min_app": min_app}
     except BoardError:  # 이 파일이 생기기 전의 버전. 모두 TensorRT로 추론했다
-        return {"needs": ["tensorrt"], "engine": "yolo26n_fp16.engine"}
+        return {"needs": ["tensorrt"], "engine": "yolo26n_fp16.engine", "min_app": None}
     except (ValueError, AttributeError, TypeError):
-        raise BoardError('robot/program.json을 읽을 수 없습니다. {"needs": ["tensorrt"], "engine": "파일 이름"} 모양인지 확인하세요.') from None
+        raise BoardError('robot/program.json을 읽을 수 없습니다. {"needs": ["tensorrt"], "engine": "파일 이름", "min_app": "0.1.0"} 모양인지 확인하세요. '
+                         "min_app은 없어도 됩니다.") from None
 
 
 def is_trial(commit):
@@ -149,18 +152,51 @@ def app_version():
     except OSError:
         number = "모름"
     try:
-        commit, branch = git("rev-parse", "--short=7", "HEAD"), git("rev-parse", "--abbrev-ref", "HEAD")
+        full, branch = git("rev-parse", "HEAD"), git("rev-parse", "--abbrev-ref", "HEAD")
     except BoardError:
-        commit, branch = "모름", "모름"
+        full, branch = "모름", "모름"
+    commit = full[:7]
     text = f"{number} ({commit})" if branch == "main" else f"{number} ({commit}, {branch} 브랜치)"
-    return {"number": number, "commit": commit, "branch": branch, "text": text}
+    return {"number": number, "commit": commit, "full": full, "branch": branch, "text": text}
+
+
+def version_tuple(text):
+    """"0.1.10"을 (0, 1, 10)으로. 글자로 비교하면 "0.1.10"이 "0.1.2"보다 작다. 읽을 수 없으면 None."""
+    try:
+        return tuple(int(part) for part in str(text).split("."))
+    except ValueError:
+        return None
+
+
+def is_newer_app(other, mine=None):
+    """other({"number", "commit"}) 앱이 이 노트북의 앱보다 새것인가.
+
+    번호는 사람이 올리므로 잊을 수 있다. 그래서 Git으로 본다: 내 커밋이 그 커밋의 조상이면 그쪽이 새것이다.
+    그 커밋을 이 노트북이 아직 받지 않았을 때만 번호로 비교한다.
+    """
+    mine = mine or app_version()
+    theirs = str(other.get("commit") or "")
+    if not theirs or theirs == mine["full"]:
+        return False
+    if succeeds("cat-file", "-e", f"{theirs}^{{commit}}"):
+        return succeeds("merge-base", "--is-ancestor", mine["full"], theirs)
+    mine_number, their_number = version_tuple(mine["number"]), version_tuple(other.get("number"))
+    return bool(mine_number and their_number and their_number > mine_number)
+
+
+def main_version():
+    """GitHub의 main에 있는 앱 번호. 업데이트 알림에 쓴다."""
+    try:
+        return git("show", f"{MAIN}:tools/ops/VERSION").strip()
+    except BoardError:
+        return None
 
 
 def find_update():
     """main을 쓰는 사람에게만 알린다. 다른 브랜치에 있으면 개발하는 중이므로 건드리지 않는다."""
-    nothing = {"new": [], "blocked": ""}
+    nothing = {"new": [], "blocked": "", "checked": True}
     if not fetch():
-        return nothing
+        return {**nothing, "checked": False}  # 인터넷이 없을 때 "최신 버전입니다"라고 하지 않는다
     try:
         if git("rev-parse", "--abbrev-ref", "HEAD") != "main":
             return nothing
@@ -169,7 +205,7 @@ def find_update():
             blocked = "이 노트북에서 고친 파일이 있어 자동으로 받지 않습니다. 고친 것을 커밋하거나 되돌린 뒤 다시 열어 주세요."
         elif not succeeds("merge-base", "--is-ancestor", "HEAD", MAIN):
             blocked = "이 노트북의 main에만 있는 커밋이 있어 자동으로 받지 않습니다."
-        return {"new": subjects(f"HEAD..{MAIN}"), "blocked": blocked}
+        return {"new": subjects(f"HEAD..{MAIN}"), "blocked": blocked, "number": main_version(), "mine": app_version()["number"], "checked": True}
     except BoardError:
         return nothing
 

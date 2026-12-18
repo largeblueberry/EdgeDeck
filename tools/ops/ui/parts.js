@@ -2,6 +2,17 @@
 
 export const $ = id => document.getElementById(id);
 
+/** "0.1.2가", "0.1.0이". 숫자를 읽은 소리의 받침으로 고른다: 영 일 이 삼 사 오 육 칠 팔 구 */
+export const withSubject = number => number + ("이이가이가가이이이가"[Number(String(number).slice(-1))] ?? "이");
+
+/** 번호가 같으면 커밋을 붙인다. "더 새 앱(0.1.0), 내 앱은 0.1.0"은 틀린 말처럼 보인다. */
+export const appLabel = (app, mine) => app.number === mine.number ? `${app.number} (${app.commit})` : app.number;
+
+/** 업데이트 알림 한 줄. 번호를 올리지 않은 변경이면 번호 없이 말한다. */
+export const updateTitle = found => found.number && found.number !== found.mine
+  ? `새 버전 ${withSubject(found.number)} 나왔습니다. 업데이트하시겠습니까?`
+  : `새 버전이 나왔습니다 (변경 ${found.new.length}개). 업데이트하시겠습니까?`;
+
 export function line(text, className = "") {
   const p = document.createElement("p");
   p.textContent = text;

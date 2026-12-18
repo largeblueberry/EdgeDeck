@@ -63,8 +63,8 @@ class RepoTest(unittest.TestCase):
         self.assertEqual(old["needs"], ["tensorrt"], "적어 두기 전의 버전은 모두 TensorRT를 썼다")
         (self.reader / "robot/program.json").write_text('{"needs": []}', encoding="utf-8")
         self.commit("센서 프로그램", self.reader)
-        self.assertEqual(repo.read_program(repo.trial()["commit"]), {"needs": [], "engine": None})
-        for wrong in ('{"engine": "../../a"}', '{"needs": "tensorrt"}', "[]", "{"):
+        self.assertEqual(repo.read_program(repo.trial()["commit"]), {"needs": [], "engine": None, "min_app": None})
+        for wrong in ('{"engine": "../../a"}', '{"needs": "tensorrt"}', "[]", "{", '{"min_app": "새것"}'):
             (self.reader / "robot/program.json").write_text(wrong, encoding="utf-8")
             self.commit(wrong, self.reader)
             with self.assertRaises(repo.BoardError, msg=wrong):
@@ -104,6 +104,25 @@ class RepoTest(unittest.TestCase):
             self.assertIn("dev 브랜치", repo.app_version()["text"])
             (self.reader / "VERSION").unlink()
             self.assertEqual(repo.app_version()["number"], "모름")
+
+    def test_newer_app_is_found_by_git_not_by_number(self):
+        """번호를 올리는 것을 잊어도 Git으로 안다. 모르는 커밋일 때만 번호로 비교한다."""
+        mine = {**repo.app_version(), "number": "0.1.0"}
+        self.assertFalse(repo.is_newer_app({"number": "0.1.0", "commit": mine["full"]}, mine), "같은 앱")
+        self.publish("다른 사람이 고친 앱")
+        theirs = subprocess.run(["git", "-C", str(self.writer), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        self.assertTrue(repo.is_newer_app({"number": "9.9.9", "commit": theirs}, mine), "아직 받지 않은 커밋은 번호로 본다")
+        self.assertFalse(repo.is_newer_app({"number": "0.0.9", "commit": theirs}, mine))
+        repo.fetch()
+        self.assertTrue(repo.is_newer_app({"number": "0.1.0", "commit": theirs}, mine), "번호가 같아도 뒤의 커밋이면 새것")
+        self.git(self.reader, "merge", "-q", "--ff-only", "origin/main")
+        self.commit("내가 더 고친 것", self.reader)
+        mine = {**repo.app_version(), "number": "0.1.0"}
+        self.assertFalse(repo.is_newer_app({"number": "0.1.0", "commit": theirs}, mine), "내 것이 더 앞이다")
+
+    def test_version_numbers_are_compared_as_numbers(self):
+        self.assertGreater(repo.version_tuple("0.1.10"), repo.version_tuple("0.1.2"))
+        self.assertIsNone(repo.version_tuple("새것"))
 
     def test_developer_is_not_asked_to_update(self):
         self.git(self.reader, "switch", "-q", "-c", "dev")

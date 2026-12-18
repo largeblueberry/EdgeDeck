@@ -7,6 +7,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import ops
+import board_side
 from board_side import good_versions, judge, parse_lines
 from explain import explain_health, explain_reason, explain_run, explain_state
 
@@ -278,3 +279,37 @@ class TerminalTest(unittest.TestCase):
             command = ops.terminal_command("me@192.168.0.10", use_wt)
             self.assertEqual(command[-2:], ["ssh", "me@192.168.0.10"])
             self.assertNotIn("BatchMode=yes", command)
+
+
+class AppVersionTest(unittest.TestCase):
+    def test_code_that_needs_a_newer_app_is_not_deployed(self):
+        ops.check_app(None, "0.1.0")  # 적지 않았으면 통과
+        ops.check_app("0.1.0", "0.1.0")
+        ops.check_app("0.1.2", "0.1.10")  # 글자로 비교하면 여기서 막힌다
+        for mine in ("0.1.0", "모름"):
+            with self.assertRaises(ops.BoardError, msg=mine) as caught:
+                ops.check_app("0.2.0", mine)
+            self.assertIn("0.2.0 이상", str(caught.exception))
+
+    def test_newest_app_is_kept_after_an_older_deploy(self):
+        """누군가 오래된 앱으로 배포해도, 더 새 앱으로 배포한 적이 있다는 알림이 사라지지 않는다."""
+        def deployed(number, commit, ok=True):
+            return {**entry("deploy", A, ok=ok), "app": {"number": number, "commit": commit}}
+        history = [deployed("0.1.2", "c2" * 20), deployed("0.1.5", "c5" * 20, ok=False), *[entry("stop", A)] * 30, deployed("0.1.0", "c0" * 20)]
+        apps = board_side.deployed_apps(history)
+        self.assertEqual([app["number"] for app in apps], ["0.1.2", "0.1.0"], "실패한 배포는 빼고, 20줄 넘게 지나도 남는다")
+        with patch.object(ops, "is_newer_app", lambda app, mine: app["number"] != "0.1.0"):
+            self.assertEqual(ops.newer_app(apps, {}), {"number": "0.1.2", "commit": "c2c2c2c"})
+            self.assertIsNone(ops.newer_app([deployed("0.1.0", "c0")["app"]], {}))
+
+    def test_same_number_picks_the_latest_and_asks_git_once_per_commit(self):
+        asked = []
+        apps = [{"number": "0.1.0", "commit": "old"}, {"number": "0.1.0", "commit": "new"}, {"number": "0.1.0", "commit": "new"}]
+        with patch.object(ops, "is_newer_app", lambda app, mine: asked.append(app["commit"]) or True):
+            self.assertEqual(ops.newer_app(apps, {})["commit"], "new")
+        self.assertEqual(asked, ["old", "new"])
+
+    def test_same_number_shows_the_commit(self):
+        mine = {"number": "0.1.0", "commit": "aaaaaaa"}
+        self.assertEqual(ops.app_label({"number": "0.1.0", "commit": "bbbbbbbbbb"}, mine), "0.1.0 (bbbbbbb)")
+        self.assertEqual(ops.app_label({"number": "0.1.2", "commit": "bbbbbbb"}, mine), "0.1.2")

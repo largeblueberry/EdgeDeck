@@ -1,6 +1,7 @@
 // 설정: 이 앱의 버전과 새 버전, 보드 주소와 터미널. 보드에 연결되지 않아도 열린다.
 import { findUpdate, loadSettings, openTerminal } from "../api.js";
-import { $, pair } from "../parts.js";
+import { $, pair, updateTitle } from "../parts.js";
+import { show as showUpdate } from "./update.js";
 
 let readApp, settings = null;
 
@@ -41,8 +42,10 @@ async function checkUpdate() {
   try {
     const found = await findUpdate();
     const count = found.new.length;
-    $("update-check-about").textContent = settings?.app.branch !== "main" ? "개발용 브랜치라 자동으로 받지 않습니다."
-      : found.blocked || (count ? `새 버전이 있습니다 (변경 ${count}개). 화면 위의 '업데이트'를 누르세요.` : "최신 버전입니다.");
+    showUpdate(found);  // 업데이트 버튼은 위쪽 띠에 있다
+    $("update-check-about").textContent = !found.checked ? "GitHub에 연결하지 못해 확인하지 못했습니다. 인터넷 연결을 확인하세요."
+      : settings?.app.branch !== "main" ? "개발용 브랜치라 자동으로 받지 않습니다."
+      : found.blocked || (count ? `${updateTitle(found)} 화면 위의 '업데이트'를 누르세요.` : "최신 버전입니다.");
   } catch {
     $("update-check-about").textContent = "확인하지 못했습니다. 인터넷 연결을 확인하세요.";
   } finally {
