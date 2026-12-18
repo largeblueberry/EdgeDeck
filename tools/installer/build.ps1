@@ -1,4 +1,4 @@
-# Builds the Jetson Ops installer: bundled Python and Git, plus a clone of the GitHub main branch.
+﻿# Builds the Jetson Ops installer: bundled Python and Git, plus a clone of the GitHub main branch.
 # Usage: powershell -ExecutionPolicy Bypass -File tools\installer\build.ps1
 #        -Branch dev -From C:\path\to\repo  : build from a local branch to try it out (not for handing out)
 #        -WorkingTree                        : with -From a local repo, also copy changes that are not committed yet (trial only)
@@ -79,3 +79,8 @@ Write-Host "Building Jetson Ops $version ($commit)"
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
 $setup = Join-Path $out "JetsonOps-Setup-$version.exe"
 Write-Host ("Done: {0} ({1:N0} MB)" -f $setup, ((Get-Item $setup).Length / 1MB))
+if (-not $WorkingTree -and $Branch -eq 'main') {
+  $latest = Join-Path $out 'JetsonOps-Setup.exe'
+  Copy-Item -Force $setup $latest
+  Write-Host ("Done: {0} (fixed name for latest download link - upload BOTH files to GitHub Releases)" -f $latest)
+}

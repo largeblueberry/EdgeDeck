@@ -30,11 +30,13 @@
    powershell -ExecutionPolicy Bypass -File tools\installer\build.ps1
    ```
 
-   `tools\installer\out\JetsonOps-Setup-버전.exe`가 생깁니다. 약 56 MB입니다
+   `tools\installer\out\`에 파일 두 개가 생깁니다(각 약 56 MB).
+   - `JetsonOps-Setup-버전.exe`: 버전이 드러나는 배포 파일
+   - `JetsonOps-Setup.exe`: 고정 이름 사본 (`main` 정식 빌드에서만 생성, README 원클릭 다운로드 링크용)
 
-4. GitHub의 **Releases**에 `v버전` 태그로 올리세요
+4. GitHub의 **Releases**에 `v버전` 태그로 **두 파일을 모두** 올리고, **Set as the latest release**를 켜 두세요. `JetsonOps-Setup.exe`를 빠뜨리면 README의 원클릭 다운로드 링크가 404가 됩니다.
 
-커밋하기 전에 시험해 보려면 `-Branch dev -From . -WorkingTree`를 붙이세요. 이렇게 만든 것은 고친 파일이 있는 상태라 스스로 업데이트하지 않습니다. 나눠 주지 마세요.
+커밋하기 전에 시험해 보려면 `-Branch dev -From . -WorkingTree`를 붙이세요. 이렇게 만든 것은 고친 파일이 있는 상태라 스스로 업데이트하지 않으며, 고정 이름 사본도 만들지 않습니다. 나눠 주지 마세요.
 
 ## Python이나 Git 버전을 바꿀 때
 

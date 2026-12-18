@@ -6,13 +6,13 @@ Jetson 보드에 프로그램을 배포하고, 잘 도는지 보고, 문제가 �
 
 Git과 Python을 따로 설치하지 않아도 됩니다. 설치 파일 하나에 함께 들어 있습니다.
 
-1. [Releases](https://github.com/largeblueberry/JetsonNavPrep/releases)에서 `JetsonOps-Setup-버전.exe`를 받아 여세요
+1. **[Jetson Ops 설치 파일 다운로드 (Windows)](https://github.com/largeblueberry/JetsonNavPrep/releases/latest/download/JetsonOps-Setup.exe)** 를 눌러 바로 받아 여세요 ([변경 내역·버전별 파일](https://github.com/largeblueberry/JetsonNavPrep/releases/latest))
 2. **Windows의 PC 보호** 창이 뜨면 **추가 정보**를 누른 뒤 **실행**을 누르세요. 서명하지 않은 파일이라 뜹니다
 3. 설치가 끝나면 Jetson Ops가 열립니다. 처음에는 둘 중 하나를 고르세요
    - **예시로 둘러보기**: 보드 없이 지어낸 값으로 화면을 봅니다. 다음에 켜면 다시 묻습니다
    - **내 보드 연결하기**: `계정@주소`를 적습니다. 그 전에 아래 "보드 준비"를 마쳐야 접속됩니다
 
-관리자 권한 없이 사용자 폴더(`%LOCALAPPDATA%\Programs\Jetson Ops`)에 깔립니다. 지우려면 Windows 설정의 **앱**에서 Jetson Ops를 제거하세요. 저장한 보드 주소까지 모두 지워지고, 보드에 등록한 SSH 키(사용자 폴더의 `.ssh`)만 남습니다.
+관리자 권한 없이 사용자 폴더(`%LOCALAPPDATA%\Programs\Jetson Ops`)에 깔립니다. 지우려면 Windows 설정의 **앱**에서 Jetson Ops를 제거하세요. 저장한 보드 주소와 측정 기록(`%LOCALAPPDATA%\Jetson Ops`), 보드에 등록한 SSH 키(사용자 폴더의 `.ssh`)는 남습니다.
 
 새 버전은 앱이 알려 줍니다. **업데이트**를 누르면 됩니다. 지금 버전은 **설정**에 있습니다.
 
@@ -53,8 +53,10 @@ Git과 Python이 있으면 저장소에서 바로 켤 수 있습니다. 고친 �
 ```powershell
 git clone https://github.com/largeblueberry/JetsonNavPrep.git
 cd JetsonNavPrep
-python tools\ops\demo.py            # 보드 없이 예시 화면. crash, offline도 있습니다
-powershell -ExecutionPolicy Bypass -File tools\ops\install.ps1   # 바탕 화면 아이콘
+python tools\ops\demo.py            # 보드 없이 예시 화면 (포트 8092). crash, offline도 있습니다
+python tools\ops\ops.py web --port 8093  # 정식 앱(8091)과 별도로 현재 브랜치 바로 확인
+powershell -ExecutionPolicy Bypass -File tools\ops\install_dev.ps1  # 바탕 화면에 'Jetson Ops (Dev)' 아이콘(포트 8093) 추가
+powershell -ExecutionPolicy Bypass -File tools\ops\install.ps1      # 저장소 기준으로 정식 'Jetson Ops' 아이콘 덮어쓰기
 ```
 
 Python은 설치 첫 화면에서 **Add python.exe to PATH**를 켜세요. 설치 파일을 만드는 법은 [tools/installer](../installer/README.md)에 있습니다.
