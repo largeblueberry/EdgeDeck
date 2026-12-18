@@ -16,7 +16,7 @@ from pathlib import Path
 ROOT = Path.home() / "robot"
 RELEASES, LOGS, CURRENT = ROOT / "releases", ROOT / "logs", ROOT / "current"
 HISTORY = ROOT / "deploys.jsonl"
-ENGINE = ROOT / "shared/models/yolo26n_fp16.engine"
+MODELS = ROOT / "shared/models"
 UNIT = "robot-infer.service"
 UNIT_FOLDER = Path.home() / ".config/systemd/user"
 BOOT_ID = Path("/proc/sys/kernel/random/boot_id")
@@ -28,7 +28,7 @@ SHOW_RUNS = 10
 TAIL_BYTES = 256 * 1024  # 30 FPS로 약 45초
 HEAD_BYTES = 64 * 1024  # 켠 직후 약 10초
 WARMUP_SECONDS = 6  # 켠 직후에 놓친 장면은 이상으로 세지 않는다. analyze.py와 같다
-FACTS_VERSION = 2  # 모으는 사실이 바뀌면 올린다. 저장해 둔 것을 버리고 다시 모은다
+FACTS_VERSION = 3  # 모으는 사실이 바뀌면 올린다. 저장해 둔 것을 버리고 다시 모은다
 
 
 # --- 판단만 하는 함수: 보드 없이 시험한다 ---
@@ -75,6 +75,14 @@ def parse_lines(text):
     return events
 
 
+def pick_system_log(text):
+    """mono는 부팅한 뒤 지난 초. 프로그램 기록의 mono와 같은 시계라서 시각이 뛰어도 한 줄로 이을 수 있다."""
+    lines = [{"mono": int(entry["__MONOTONIC_TIMESTAMP"]) / 1e6, "text": entry.get("MESSAGE")} for entry in parse_lines(text)]
+    # 글자가 아닌 것이 섞인 줄은 숫자 목록으로 온다. 프로세스마다 한 줄씩 나오는 것과 CPU 사용량은 이유가 아니다
+    return [line for line in lines if isinstance(line["text"], str) and line["text"].startswith(f"{UNIT}:")
+            and "Killing process" not in line["text"] and "Consumed" not in line["text"]]
+
+
 # --- 보드를 읽고 바꾸는 함수 ---
 
 def systemctl(*arguments):
@@ -95,7 +103,28 @@ def is_measuring():
     return subprocess.run(["pgrep", "-f", "[b]ench.py models/"], stdout=subprocess.DEVNULL).returncode == 0
 
 
+def power_modes():
+    """이 보드에 있는 전원 모드 {이름: 번호}. 같은 이름이라도 번호는 보드와 JetPack마다 다르다."""
+    try:
+        text = Path("/etc/nvpmodel.conf").read_text()
+    except OSError:
+        return {}
+    return {name: int(number) for number, name in re.findall(r"^\s*<\s*POWER_MODEL\s+ID=(\d+)\s+NAME=(\w+)", text, re.M)}
+
+
+def engine_version(file):
+    """엔진을 만든 TensorRT 버전. 파일 앞부분에 적혀 있다. 공개된 형식이 아니라서 모양이 다르면 None."""
+    try:
+        with open(file, "rb") as opened:
+            head = opened.read(28)
+    except OSError:
+        return None
+    return ".".join(map(str, head[24:28])) if len(head) == 28 and head[:4] == b"ftrt" and 5 <= head[24] <= 30 else None
+
+
 def power_mode():
+    if not power_modes():  # Jetson이 아니다
+        return None
     output = subprocess.run(["nvpmodel", "-q"], capture_output=True, text=True, timeout=10).stdout
     found = re.search(r"NV Power Mode: (.+)", output)
     return found.group(1).strip() if found else None
@@ -109,9 +138,11 @@ def read_history():
     return parse_lines(HISTORY.read_text(encoding="utf-8")) if HISTORY.exists() else []
 
 
-def record(action, commit, before, ok, reason=None, restored=None, mode=None):
+def record(action, commit, before, ok, reason=None, restored=None, mode=None, versions=None):
     entry = {"ts": round(time.time(), 3), "boot": BOOT_ID.read_text().split("-")[0], "action": action, "commit": commit,
              "before": before, "ok": ok, "reason": reason, "restored": restored, "mode": mode}
+    if versions:
+        entry["versions"] = versions
     with open(HISTORY, "a", encoding="utf-8") as file:
         file.write(json.dumps(entry, ensure_ascii=False) + "\n")
         file.flush()
@@ -164,8 +195,8 @@ def start_and_check(commit):
     while time.monotonic() < deadline:
         running = is_running()  # 기록보다 먼저 본다. 거꾸로 보면 그 사이에 남긴 마지막 기록을 놓친다
         for folder in set(LOGS.iterdir()) - known:
-            file = folder / "infer.jsonl"
-            ok, reason = judge(parse_lines(file.read_text(encoding="utf-8")), commit) if file.exists() else (None, None)
+            file = next(folder.glob("*.jsonl"), None)  # 이름은 프로그램마다 다르다
+            ok, reason = judge(parse_lines(file.read_text(encoding="utf-8")), commit) if file else (None, None)
             if ok is not None:
                 return reason
         if not running:
@@ -183,7 +214,7 @@ def remove_old_releases():
 
 # --- 명령 ---
 
-def activate(action, commit, mode=None):
+def activate(action, commit, mode=None, versions=None):
     if is_measuring():  # 배포, 시작, 되돌리기 모두 여기를 지난다
         raise RuntimeError("성능 측정이 돌고 있어 시작하지 않음. 측정이 끝난 뒤 다시 시도")
     before, was_running = current_version(), is_running()
@@ -204,7 +235,7 @@ def activate(action, commit, mode=None):
                 restored = before
         elif before is None:
             CURRENT.unlink(missing_ok=True)
-    entry = record(action, commit, before, ok=reason is None, reason=reason, restored=restored, mode=mode)
+    entry = record(action, commit, before, ok=reason is None, reason=reason, restored=restored, mode=mode, versions=versions)
     remove_old_releases()
     return entry
 
@@ -237,28 +268,25 @@ def mode_changed(mode):
     return record("mode", None, None, ok=True, mode=mode)  # 프로그램과 상관없는 기록이라 버전을 적지 않는다
 
 
-def preflight():
-    """배포를 막아야 하는 것만 본다. 버전과 저장 공간은 board_check가 본다."""
-    problems = []
-    if not ENGINE.is_file():
-        problems.append(f"엔진이 없음: {ENGINE}")
-    if is_measuring():
-        problems.append("성능 측정이 돌고 있음")
-    if subprocess.run(["loginctl", "show-user", str(os.getuid()), "-p", "Linger", "--value"],
-                      capture_output=True, text=True).stdout.strip() != "yes":
-        problems.append("접속을 끊으면 서비스가 꺼지는 설정임 (Linger=no)")
-    return {"problems": problems, "releases": sorted(folder.name for folder in RELEASES.glob("[!.]*"))}
+def preflight(engine=None):
+    """engine은 배포할 프로그램이 쓰는 엔진 파일의 이름. 배포할 수 있는지 판단할 재료. 판단은 노트북의 environment.py가 한다."""
+    linger = subprocess.run(["loginctl", "show-user", str(os.getuid()), "-p", "Linger", "--value"], capture_output=True, text=True)
+    good = next((entry for entry in reversed(read_history()) if entry["action"] == "deploy" and entry["ok"] and entry.get("versions")), None)
+    file = engine and MODELS / engine
+    found = bool(engine) and file.is_file()
+    return {"engine": engine and {"found": found, "path": f"~/robot/shared/models/{engine}", "tensorrt": engine_version(file) if found else None},
+            "linger": linger.stdout.strip() == "yes", "measuring": is_measuring(),
+            "good": good and {"ts": good["ts"], "commit": good["commit"], "versions": good["versions"]},
+            "releases": sorted(folder.name for folder in RELEASES.glob("[!.]*"))}
 
 
-def system_lines(invocation):
+def read_system_log(invocation):
     """이 실행에 대해 systemd가 남긴 줄. 메모리 부족이나 강제 종료는 프로그램이 스스로 기록하지 못한다."""
     if not invocation:
         return []
-    output = subprocess.run(["journalctl", "--no-pager", "-o", "cat", f"USER_INVOCATION_ID={invocation}"],
-                            capture_output=True, text=True, timeout=10).stdout
-    # 프로세스마다 한 줄씩 나오는 것과 CPU 사용량은 이유가 아니다
-    return [line for line in output.splitlines() if line.startswith(f"{UNIT}:")
-            and "Killing process" not in line and "Consumed" not in line]
+    return pick_system_log(subprocess.run(
+        ["journalctl", "--no-pager", "-o", "json", "--output-fields=MESSAGE", f"USER_INVOCATION_ID={invocation}"],
+        capture_output=True, text=True, timeout=10).stdout)
 
 
 def boot_ended_cleanly(boot):
@@ -287,6 +315,7 @@ def collect_facts(file, boot_now):
     alive = [event for event in events if event["event"] == "alive"]
     latencies = sorted(event["latency_ms"] for event in frames)
     clocks = [event["gpu_mhz"] for event in alive if "gpu_mhz" in event]
+    system = read_system_log(first.get("invocation"))
     window = frames[-1]["mono"] - frames[0]["mono"] if len(frames) > 1 else 0
     return {
         "run": last["run"], "release": first.get("release"), "fps": first.get("fps"), "power_mode": first.get("power_mode"),
@@ -303,7 +332,7 @@ def collect_facts(file, boot_now):
         "temp_c": max((event["temp_c"] for event in alive if "temp_c" in event), default=None),
         "mem_free_mb": min((event["mem_free_mb"] for event in alive if "mem_free_mb" in event), default=None),
         "gpu_mhz": round(sum(clocks) / len(clocks)) if clocks else None,
-        "system_lines": system_lines(first.get("invocation")),
+        "system_log": system, "system_lines": [line["text"] for line in system],
         "boot_ended_cleanly": boot_ended_cleanly(last["boot"]) if last["boot"] != boot_now else None,
     }
 
@@ -326,7 +355,7 @@ def read_facts(file, boot_now):
 def read_runs():
     """최근 실행을 새것부터 돌려준다. 지금 도는 실행은 저장해 둔 것을 쓰지 않도록 따로 다룬다."""
     boot_now, running = BOOT_ID.read_text().split("-")[0], is_running()
-    files = sorted(LOGS.glob("*/infer.jsonl"), key=lambda file: file.stat().st_mtime, reverse=True)
+    files = sorted(LOGS.glob("*/*.jsonl"), key=lambda file: file.stat().st_mtime, reverse=True)
     runs = []
     for index, file in enumerate(files[:SHOW_RUNS]):
         facts = collect_facts(file, boot_now) if running and index == 0 else read_facts(file, boot_now)
@@ -341,9 +370,10 @@ def status():
     state, running = service_state(), is_running()
     since = int(state.get("ActiveEnterTimestampMonotonic") or 0) / 1e6
     runs = read_runs()
-    return {"current": current_version(), "running": running, "power_mode": power_mode(), "result": state.get("Result"),
+    return {"current": current_version(), "running": running, "power_mode": power_mode(), "power_modes": list(power_modes()), "jetson": Path("/etc/nv_tegra_release").exists(), "result": state.get("Result"),
             "running_seconds": round(time.monotonic() - since, 1) if running else None,
-            "rollback_to": rollback_target(), "runs": runs, "history": read_history()[-20:]}
+            "rollback_to": rollback_target(), "runs": runs,
+            "history": [{key: value for key, value in entry.items() if key != "versions"} for entry in read_history()[-20:]]}
 
 
 def main():
@@ -353,7 +383,7 @@ def main():
     RELEASES.mkdir(parents=True, exist_ok=True)
     try:
         if command in ("status", "preflight"):
-            result = {"status": status, "preflight": preflight}[command]()
+            result = {"status": status, "preflight": preflight}[command](*arguments)
         else:
             with open(ROOT / ".lock", "w") as lock:
                 try:
@@ -361,7 +391,8 @@ def main():
                 except BlockingIOError:
                     raise RuntimeError("다른 사람이 배포하는 중") from None
                 if command == "deploy":
-                    result = activate("deploy", *arguments)
+                    commit, versions = arguments
+                    result = activate("deploy", commit, versions=json.loads(versions))
                 else:
                     result = {"rollback": rollback, "start": start, "stop": stop, "mode": mode_changed}[command](*arguments)
     except RuntimeError as error:

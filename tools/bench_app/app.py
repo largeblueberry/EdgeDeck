@@ -26,6 +26,10 @@ TABLE = [("date", "날짜", 125), ("mode", "전원 모드", 105), ("condition", 
          ("mean", "평균 ms", 70), ("p99", "p99 ms", 70), ("max", "최대 ms", 70), ("fps", "FPS", 50),
          ("clock", "GPU MHz", 75), ("power", "전력 W", 65), ("temp", "온도 °C", 80), ("overcurrent", "과전류", 60)]
 STATUS_EVERY_MS = 20_000
+# Jetson Ops(tools/ops/ui/style.css)의 밝은 화면과 같은 색. 흰 바탕, 먹색이 주색, 색은 상태에만 쓴다
+PAGE, RAIL, TEXT, DIM, LINE, ACCENT, TRACK = "#ffffff", "#f7f7f7", "#1a1a1a", "#5c5c5c", "#dedede", "#1f1f1f", "#e4e4e4"
+OK, BAD = "#13703d", "#b3261e"
+FONT = "맑은 고딕"
 
 
 class App(tk.Tk):
@@ -54,12 +58,39 @@ class App(tk.Tk):
     def _px(self, size):
         return round(size * self.scale)
 
-    def _build(self):
+    def _style(self):
+        """윈도우 기본 회색 대신 흰 바탕과 먹색. clam 테마가 색을 바꿀 수 있는 곳이 가장 많다."""
+        self.configure(background=PAGE)
         style = ttk.Style(self)
-        style.configure(".", font=("맑은 고딕", 10))
-        style.configure("Big.TLabel", font=("맑은 고딕", 15, "bold"))
-        style.configure("Treeview", rowheight=self._px(26))
-        page = ttk.Frame(self, padding=16)
+        style.theme_use("clam")
+        pad = (self._px(14), self._px(6))
+        style.configure(".", font=(FONT, 10), background=PAGE, foreground=TEXT, bordercolor=LINE, lightcolor=PAGE,
+                        darkcolor=PAGE, troughcolor=TRACK, focuscolor=ACCENT, selectbackground=ACCENT, selectforeground=PAGE)
+        style.configure("Big.TLabel", font=(FONT, 15, "bold"))
+        style.configure("Dim.TLabel", foreground=DIM)
+        style.configure("TLabelframe", background=PAGE, bordercolor=LINE, relief="solid", borderwidth=1)
+        style.configure("TLabelframe.Label", background=PAGE, foreground=DIM, font=(FONT, 10, "bold"))
+        style.configure("TButton", font=(FONT, 10, "bold"), background=PAGE, bordercolor=LINE, padding=pad, relief="solid")
+        style.map("TButton", bordercolor=[("active", ACCENT)], background=[("active", PAGE), ("pressed", RAIL)],
+                  foreground=[("disabled", "#a8a8a8")])
+        style.configure("Main.TButton", background=ACCENT, foreground=PAGE, bordercolor=ACCENT)
+        style.map("Main.TButton", background=[("disabled", TRACK), ("active", "#3a3a3a")], foreground=[("disabled", "#8a8a8a")])
+        style.configure("TRadiobutton", background=PAGE, indicatorbackground=PAGE, indicatorforeground=ACCENT,
+                        indicatorsize=self._px(13), indicatormargin=(0, 0, self._px(8), 0))
+        style.map("TRadiobutton", background=[("active", PAGE)], indicatorbackground=[("selected", PAGE)])
+        style.configure("TCombobox", fieldbackground=PAGE, background=PAGE, arrowcolor=TEXT, arrowsize=self._px(13), padding=self._px(4))
+        style.map("TCombobox", fieldbackground=[("readonly", PAGE)], selectbackground=[("readonly", PAGE)],
+                  selectforeground=[("readonly", TEXT)])
+        style.configure("Horizontal.TProgressbar", background=ACCENT, troughcolor=TRACK, bordercolor=TRACK, thickness=self._px(8))
+        style.configure("Treeview", rowheight=self._px(28), background=PAGE, fieldbackground=PAGE, bordercolor=LINE)
+        style.configure("Treeview.Heading", background=RAIL, foreground=DIM, font=(FONT, 10, "bold"), relief="flat", bordercolor=LINE)
+        style.map("Treeview.Heading", background=[("active", TRACK)])
+        style.map("Treeview", background=[("selected", ACCENT)], foreground=[("selected", PAGE)])
+        style.configure("TScrollbar", background=RAIL, troughcolor=PAGE, bordercolor=PAGE, arrowcolor=DIM)
+
+    def _build(self):
+        self._style()
+        page = ttk.Frame(self, padding=20)
         page.pack(fill="both", expand=True)
 
         top = ttk.LabelFrame(page, text="보드", padding=12)
@@ -78,7 +109,7 @@ class App(tk.Tk):
         self.preset = tk.StringVar(value="카메라처럼 30 FPS")
         for row, (name, (_, _, description)) in enumerate(PRESETS.items()):
             ttk.Radiobutton(run, text=name, value=name, variable=self.preset).grid(row=row, column=0, sticky="w", pady=2)
-            ttk.Label(run, text=description, foreground="#666").grid(row=row, column=1, sticky="w", padx=16)
+            ttk.Label(run, text=description, style="Dim.TLabel").grid(row=row, column=1, sticky="w", padx=16)
         controls = ttk.Frame(run)
         controls.grid(row=len(PRESETS), column=0, columnspan=2, sticky="ew", pady=(12, 0))
         run.columnconfigure(1, weight=1)
@@ -86,7 +117,7 @@ class App(tk.Tk):
         self.duration = ttk.Combobox(controls, values=list(DURATIONS), state="readonly", width=6)
         self.duration.set("30초")
         self.duration.pack(side="left", padx=8)
-        self.start_button = ttk.Button(controls, text="측정 시작", command=self._start, state="disabled")
+        self.start_button = ttk.Button(controls, text="측정 시작", command=self._start, state="disabled", style="Main.TButton")
         self.start_button.pack(side="left")
         self.stop_button = ttk.Button(controls, text="멈추기", command=self._stop, state="disabled")
         self.stop_button.pack(side="left", padx=8)
@@ -99,8 +130,8 @@ class App(tk.Tk):
         bottom.pack(fill="both", expand=True)
         actions = ttk.Frame(bottom)
         actions.pack(side="bottom", fill="x", pady=(8, 0))
-        ttk.Button(actions, text="고른 결과를 웹 페이지로 만들기", command=self._share).pack(side="left")
-        ttk.Label(actions, text="보드 주소와 계정은 들어가지 않습니다", foreground="#666").pack(side="left", padx=12)
+        ttk.Button(actions, text="고른 결과로 보고서 만들기", command=self._share, style="Main.TButton").pack(side="left")
+        ttk.Label(actions, text="보드 주소와 계정은 들어가지 않습니다", style="Dim.TLabel").pack(side="left", padx=12)
         self.table = ttk.Treeview(bottom, columns=[key for key, _, _ in TABLE], show="headings", selectmode="extended")
         for key, label, width in TABLE:
             self.table.heading(key, text=label)
@@ -154,11 +185,11 @@ class App(tk.Tk):
         if self.working:
             return
         if error:
-            self.status.configure(text="연결 안 됨")
+            self.status.configure(text="연결 안 됨", foreground=BAD)
             self.message.configure(text=str(error).splitlines()[0])
             self._enable(False)
             return
-        self.status.configure(text=f"{status['mode']}   {status['temp_c']:.0f} °C" + ("   다른 측정이 도는 중" if status["busy"] else ""))
+        self.status.configure(foreground=TEXT, text=f"{status['mode']}   {status['temp_c']:.0f} °C" + ("   다른 측정이 도는 중" if status["busy"] else ""))
         if self.message.cget("text").startswith("보드"):
             self.message.configure(text="")
         self._enable(not status["busy"], status["mode"])
@@ -274,13 +305,14 @@ class App(tk.Tk):
         if not chosen:
             messagebox.showinfo("공유", "표에서 결과를 먼저 골라 주세요.", parent=self)
             return
-        title = simpledialog.askstring("공유", "페이지 제목", initialvalue="Jetson Orin Nano 추론 측정", parent=self)
-        if not title:
-            return
-        memo = simpledialog.askstring("공유", "한 줄 설명 (비워도 됩니다)", parent=self) or ""
-        path = share.make_page(chosen, title, memo)
-        webbrowser.open(path.as_uri())
-        self.message.configure(text=f"만들었습니다: shared\\{path.name}")
+        self.message.configure(text="브라우저에서 제목과 설명을 적고 '만들기'를 누르세요.")
+
+        def done(path, error):
+            if error:
+                messagebox.showerror("보고서", f"보고서를 만들지 못했습니다.\n{error}", parent=self)
+                return self.message.configure(text="보고서를 만들지 못했습니다.")
+            self.message.configure(text=f"보고서를 만들었습니다. 브라우저의 '보고서 다운로드'로 저장하세요. (사본: bench_app\\shared\\{path.name})" if path else "보고서 만들기를 취소했습니다.")
+        self._in_background(lambda: share.ask_in_browser(chosen, webbrowser.open), done)
 
     def _close(self):
         if self.measuring and not messagebox.askyesno(

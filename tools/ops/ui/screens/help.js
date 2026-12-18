@@ -31,7 +31,7 @@ async function load() {
 /** 보드 이름, 주소, 계정은 넣지 않는다. */
 function drawFacts() {
   const { board, state, offline } = readApp();
-  const found = (board?.versions ?? []).filter(item => ["모델", "JetPack", "TensorRT"].includes(item.name));
+  const found = (board?.versions ?? []).filter(item => ["모델", "운영체제", "JetPack", "TensorRT"].includes(item.name));
   $("opinion-facts").textContent = [
     `앱 버전: ${help.version}`,
     ...found.map(item => `${item.name}: ${item.value ?? "설치되지 않음"}`),

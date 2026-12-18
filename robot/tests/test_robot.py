@@ -11,6 +11,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+import board_state
 from board_state import BoardState
 from clock import FakeClock
 from event_log import EventLog, create_run, remove_old_runs
@@ -99,6 +100,15 @@ class RobotTest(unittest.TestCase):
     def test_unreadable_board_state_is_left_out(self):
         state = BoardState()  # 노트북에는 보드의 파일이 없다
         self.assertEqual(state.read(), {})
+
+    def test_one_broken_sensor_does_not_hide_the_others(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(board_state, "THERMAL", Path(folder)):
+            for number, content in enumerate((b"\xff\xfe", b"cpu-thermal\n", b"gpu-thermal\n")):
+                zone = Path(folder) / f"thermal_zone{number}"
+                zone.mkdir()
+                (zone / "type").write_bytes(content)
+            (Path(folder) / "thermal_zone3").mkdir()  # type을 읽을 수 없다
+            self.assertEqual(board_state.find_hottest_zone().parent.name, "thermal_zone1")
 
     def test_slow_inference_skips_instead_of_falling_behind(self):
         log, path = self.open_log()

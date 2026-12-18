@@ -16,7 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import repo
-from ops import NO_WINDOW, REPO, BoardError, act, ask_in_terminal, change_mode, prepare_question, read_board, read_log, read_run, read_state, summarize
+from ops import NO_WINDOW, REPO, BoardError, Unreachable, act, ask_in_terminal, change_mode, prepare_question, read_board, read_log, read_run, read_state, summarize
 
 UI = Path(__file__).with_name("ui")
 ICON = Path(__file__).with_name("jetson-ops.ico")
@@ -101,13 +101,14 @@ class Job:
 def read_faq():
     """"## 질문" 아래를 답으로 읽는다."""
     parts = FAQ.read_text(encoding="utf-8").split("\n## ")[1:]
-    return [dict(zip(("question", "answer"), (text.strip() for text in part.split("\n", 1)))) for part in parts]
+    return [{"question": question.strip(), "answer": answer.strip()} for question, _, answer in (part.partition("\n") for part in parts)]
 
 
 def make_handler(address, port, job, pages, restart):
     # 시작할 때 있는 파일만 내준다. 주소를 경로로 쓰지 않아서 ui 폴더 밖은 열 수 없다
     files = {"/" + file.relative_to(UI).as_posix(): file for file in UI.rglob("*") if file.suffix in CONTENT_TYPES}
     files["/"] = files["/index.html"]
+    started_at = time.time_ns()  # 업데이트한 화면이 예전 프로그램과 새 프로그램을 구분한다
     allowed_hosts = (f"127.0.0.1:{port}", f"localhost:{port}")
 
     class Handler(BaseHTTPRequestHandler):
@@ -120,7 +121,7 @@ def make_handler(address, port, job, pages, restart):
             elif self.path == "/icon.ico":
                 self.reply(200, ICON.read_bytes(), "image/x-icon")
             elif self.path == "/api/name":
-                self.reply(200, {"name": NAME})
+                self.reply(200, {"name": NAME, "started": started_at})
             elif self.path == "/api/open":
                 self.stay_connected()
             elif self.path == "/api/help":
@@ -133,7 +134,7 @@ def make_handler(address, port, job, pages, restart):
                 try:
                     self.reply(200, (read_state if self.path == "/api/state" else read_board)(address))
                 except BoardError as error:
-                    self.reply(502, {"error": str(error)})
+                    self.reply(503 if isinstance(error, Unreachable) else 502, {"error": str(error)})
             elif self.path.startswith("/api/ask/"):
                 try:
                     self.reply(200, prepare_question(address, self.path.removeprefix("/api/ask/")))
@@ -169,12 +170,13 @@ def make_handler(address, port, job, pages, restart):
                     return self.reply(202, {"error": ""})
                 if self.path == "/api/mode":
                     mode, password = self.read_body("mode", "password")
+                seen = self.read_body("commit")[0] if action == "deploy" else None
             except BoardError as error:
                 return self.reply(400, {"error": str(error)})
             if self.path == "/api/mode":
                 work = lambda say: change_mode(address, mode, password, say)
             elif action in ACTIONS:
-                work = lambda say: act(address, action, say)
+                work = lambda say: act(address, action, say, seen)
             else:
                 return self.reply(404, {"error": "없는 동작"})
             started = job.start(work)

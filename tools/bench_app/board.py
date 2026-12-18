@@ -10,7 +10,7 @@ RESULTS = BENCH / "results"
 CONFIG = HERE / "local.json"  # 보드 주소만 저장한다. 비밀번호는 어디에도 저장하지 않는다. Git에서 제외
 
 MODEL = "yolo26n.onnx"
-POWER_MODES = {"25W": 1, "MAXN_SUPER": 2}
+POWER_MODES = ("25W", "MAXN_SUPER")  # 화면에 낼 것. 번호는 보드마다 달라서 바꿀 때 보드에서 읽는다
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # 검은 창이 뜨지 않게 한다
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8"]
 
@@ -65,9 +65,12 @@ def read_status(address):
 
 def change_power_mode(address, mode, password):
     """비밀번호는 SSH로 암호화된 입력으로만 보낸다. 명령줄과 기록에 남지 않는다."""
-    number = POWER_MODES[mode]
     if read_status(address)["busy"]:
         raise BoardError("보드에서 측정이 돌고 있어 모드를 바꾸지 않았습니다.")
+    found = dict(re.findall(r"^\s*<\s*POWER_MODEL\s+ID=(\d+)\s+NAME=(\w+)", _ssh(address, "cat /etc/nvpmodel.conf").stdout, re.M))
+    number = next((number for number, name in found.items() if name == mode), None)
+    if number is None:
+        raise BoardError(f"이 보드에는 {mode} 모드가 없습니다. 있는 모드: {', '.join(found.values()) or '읽지 못함'}")
     result = _ssh(address, f"sudo -k -S -p '' nvpmodel -m {number}", stdin=password + "\n")
     now = read_status(address)["mode"]
     if now == mode:

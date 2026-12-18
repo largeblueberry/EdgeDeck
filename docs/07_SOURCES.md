@@ -55,3 +55,27 @@
 ### S7. Nav2 Humble 기본 주기
 - 위치: [nav2_params.yaml](https://github.com/ros-navigation/navigation2/blob/c8962f09db8a47b4d170240003fd035ec4610643/nav2_bringup/params/nav2_params.yaml#L115) 115줄 `controller_frequency: 20.0`, 340줄 `smoothing_frequency: 20.0`, 350줄 `velocity_timeout: 1.0`
 - 뜻: 제어 주기 하나는 50ms다. 속도 명령이 1초 끊기면 멈추는 것이 기본값이다
+
+## 버전
+
+### S8. L4T와 JetPack 번호의 짝 (NVIDIA)
+- 링크: [JetPack Archive](https://developer.nvidia.com/embedded/jetpack-archive)
+- 위치: JetPack 버전 목록. 이름 옆 대괄호가 L4T 번호다
+- 원문: `JetPack 6.2.1 Jetson AGX Orin Series, Jetson Orin NX Series, Jetson Orin Nano Series [ L4T 36.4.4 ]`
+- 뜻: `board_check.py`의 표를 여기서 옮겼다. 새 JetPack이 나오면 한 줄을 더한다
+
+### S9. 다른 TensorRT로 만든 엔진은 읽지 못한다 (개인의 보고)
+- 링크: [ByteTrack 이슈 329](https://github.com/FoundationVision/ByteTrack/issues/329)
+- 원문: `The engine plan file is not compatible with this version of TensorRT, expecting library version 7.2.3 got 7.2.2, please rebuild.`
+- 뜻: 세 번째 자리만 달라도 거절한다. NVIDIA 문서가 아니라 사용자가 올린 오류 문장이고, 우리 보드에서 재현하지는 않았다
+
+### S10. 라즈베리파이의 전압 부족 표시
+- 링크: [graphics-utilities.adoc](https://github.com/raspberrypi/documentation/blob/master/documentation/asciidoc/computers/os/graphics-utilities.adoc)
+- 위치: `get_throttled` → Bit meanings 표
+- 원문: `0 | 0x1 | Undervoltage detected`, `16 | 0x10000 | Undervoltage has occurred`
+
+### S11. 라즈베리파이가 스스로 느려지는 온도
+- 링크: [frequency-management.adoc](https://github.com/raspberrypi/documentation/blob/master/documentation/asciidoc/computers/raspberry-pi/frequency-management.adoc)
+- 위치: 첫머리, 둘째 문단
+- 원문: "When the core temperature is between 80°C and 85°C, the Arm cores will be progressively throttled back."
+- 쓰는 곳: 75 °C부터 알린다. 여유 5 °C는 우리가 정한 값이다

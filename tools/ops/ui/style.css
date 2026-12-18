@@ -1,11 +1,13 @@
 :root {
-  color-scheme: light dark;
-  --page: light-dark(#f3f6f9, #17212c); --panel: light-dark(#ffffff, #1e2a37); --rail: light-dark(#17395c, #101923);
-  --rail-text: light-dark(#c9d8e6, #a9b8c7); --rail-on: light-dark(#28527d, #26384a);
-  --text: light-dark(#17222e, #e6ecf2); --dim: light-dark(#566473, #9dabb9); --line: light-dark(#d8e0e8, #32414f);
-  --blue: light-dark(#1f5f9e, #6db1ee); --blue-text: light-dark(#ffffff, #0d1a27); --track: light-dark(#dbe6f0, #324455);
+  /* 바탕과 버튼은 무채색이다. 색이 보이면 상태(초록은 정상, 빨강은 문제)라는 뜻이 되게 한다 */
+  color-scheme: light;
+  --page: light-dark(#ffffff, #141414); --panel: light-dark(#ffffff, #1c1c1c); --rail: light-dark(#f7f7f7, #101010);
+  --rail-on: light-dark(#e6e6e6, #2b2b2b);
+  --text: light-dark(#1a1a1a, #ededed); --dim: light-dark(#5c5c5c, #a8a8a8); --line: light-dark(#dedede, #363636);
+  --accent: light-dark(#1f1f1f, #ededed); --accent-text: light-dark(#ffffff, #141414); --track: light-dark(#e4e4e4, #3a3a3a);
   --ok: light-dark(#13703d, #62cf90); --bad: light-dark(#b3261e, #ff9088);
 }
+:root[data-theme="dark"] { color-scheme: dark; }
 * { box-sizing: border-box; }
 body {
   margin: 0;
@@ -53,14 +55,14 @@ button {
   color: inherit;
   cursor: pointer;
 }
-button:hover:enabled { border-color: var(--blue); }
+button:hover:enabled { border-color: var(--accent); }
 button.main {
-  background: var(--blue);
-  color: var(--blue-text);
-  border-color: var(--blue);
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
 }
 button:disabled { opacity: .45; cursor: default; }
-:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 
 header {
   grid-column: 1 / -1;
@@ -100,7 +102,7 @@ header {
   background: currentColor;
 }
 
-nav { background: var(--rail); color: var(--rail-text); }
+nav { background: var(--rail); color: var(--dim); border-right: 1px solid var(--line); }
 nav ul {
   position: sticky;
   top: 56px;
@@ -117,9 +119,9 @@ nav a {
   border-radius: 6px;
   text-decoration: none;
 }
-nav a:hover, nav a[aria-current] { background: var(--rail-on); color: #fff; }
+nav a:hover, nav a[aria-current] { background: var(--rail-on); color: var(--text); }
 nav a[aria-current] { font-weight: 700; }
-nav a:focus-visible { outline-color: #fff; outline-offset: -3px; }
+nav a:focus-visible { outline-offset: -3px; }
 .count { font-size: 13px; font-weight: 600; }
 
 main {
@@ -151,7 +153,9 @@ main {
 }
 .panel + .panel { margin-top: 20px; }
 .columns > .panel + .panel { margin-top: 0; }
-.columns + .panel, #board-body { margin-top: 20px; }
+.columns + .panel, #mode-panel:not([hidden]) + #board-body, #changes-panel + .columns { margin-top: 20px; }
+#lost { font-weight: 600; margin: 4px 0; }
+#changes-about { padding: 6px 0 8px; }
 .panel > ul > li, .panel .log > li, .choice { border-top: 1px solid var(--line); padding: 12px 0; }
 
 #health li {
@@ -171,7 +175,7 @@ main {
 .meter div {
   height: 100%;
   border-radius: 4px;
-  background: var(--blue);
+  background: var(--accent);
 }
 .choice {
   display: grid;
@@ -237,7 +241,7 @@ figcaption {
   font-size: 13.5px;
 }
 .key { display: flex; align-items: center; gap: 7px; }
-.key::before { content: ""; width: 18px; height: 3px; background: var(--blue); }
+.key::before { content: ""; width: 18px; height: 3px; background: var(--accent); }
 .key.band::before { height: 11px; opacity: .35; }
 .key.limit::before { height: 0; background: none; border-top: 2px dashed var(--dim); }
 .key.miss::before { width: 2px; height: 13px; background: var(--bad); }
@@ -245,11 +249,26 @@ figcaption {
 .chart text { fill: var(--dim); font-size: 13px; }
 .chart .grid { stroke: var(--line); }
 .chart .limit { stroke: var(--dim); stroke-width: 1.5; stroke-dasharray: 6 5; }
-.chart .band { fill: var(--blue); fill-opacity: .35; }
-.chart .usual { fill: none; stroke: var(--blue); stroke-width: 2; stroke-linejoin: round; }
+.chart .band { fill: var(--accent); fill-opacity: .35; }
+.chart .usual { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
 .chart .span { fill: var(--bad); fill-opacity: .1; }
 .chart .miss { stroke: var(--bad); stroke-width: 2; }
 .chart .cursor { stroke: var(--text); }
+.chart .name { fill: var(--text); font-weight: 600; }
+.chart .dot { fill: var(--accent); stroke: var(--panel); stroke-width: 2; }
+.chart .dot.over { fill: var(--bad); }
+
+/* 근거: 밝은 화면에서도 까맣다. 안의 색은 어두운 화면의 것을 쓴다 */
+.evidence { color-scheme: dark; background: var(--rail); color: var(--text); padding-bottom: 16px; }
+.evidence .head { align-items: center; margin-bottom: 10px; }
+.evidence h2 { margin: 0; }
+.evidence button { min-height: 34px; padding: 4px 14px; }
+.evidence ol, .evidence pre { font-family: Consolas, "D2Coding", "Malgun Gothic", monospace; font-size: 14px; }
+.evidence ol { list-style: none; margin: 0 0 12px; padding: 0; }
+.evidence li { display: grid; grid-template-columns: 72px 64px minmax(0, 1fr); gap: 0 12px; padding: 3px 0; }
+.evidence li > :nth-child(-n + 2), .evidence .dim, .evidence .gap { color: var(--dim); }
+.evidence .decisive, .evidence .decisive > :nth-child(n) { color: var(--bad); font-weight: 700; }
+.evidence pre { margin: 8px 0 0; white-space: pre-wrap; color: var(--dim); }
 .tip {
   position: absolute;
   padding: 6px 10px;
@@ -267,7 +286,7 @@ td { padding: 3px 24px 3px 0; border-bottom: 1px solid var(--line); }
 .report main { margin: 0 auto; max-width: 960px; }
 .report .panel { margin-top: 20px; }
 
-#update { margin-bottom: 20px; border-color: var(--blue); }
+#update { margin-bottom: 20px; border-color: var(--accent); }
 #update-about { white-space: pre-line; }
 #faq details { margin: 0; padding: 10px 0; border-top: 1px solid var(--line); }
 #faq summary { font-size: inherit; font-weight: 600; color: inherit; }
@@ -291,9 +310,9 @@ details p { margin: 4px 0; }
   justify-content: end;
 }
 #modes [aria-pressed="true"] {
-  background: var(--blue);
-  color: var(--blue-text);
-  border-color: var(--blue);
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
   cursor: default;
 }
 dialog {
@@ -304,7 +323,7 @@ dialog {
   background: var(--panel);
   color: var(--text);
 }
-dialog::backdrop { background: rgb(10 20 32 / .5); }
+dialog::backdrop { background: rgb(0 0 0 / .5); }
 dialog label, #opinion label {
   display: block;
   margin: 16px 0 4px;
@@ -348,7 +367,10 @@ dialog input, textarea {
     display: flex;
     flex-wrap: wrap;
   }
+  nav { border-right: 0; border-bottom: 1px solid var(--line); }
   nav a { padding: 0 10px; gap: 6px; }
+  .evidence li { grid-template-columns: 72px minmax(0, 1fr); }
+  .evidence li > :nth-child(3) { grid-column: 2; }
   #checks li { grid-template-columns: 18px minmax(0, 1fr); }
   #checks li > :nth-child(n + 3) { grid-column: 2; }
 }

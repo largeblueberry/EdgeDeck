@@ -9,3 +9,7 @@ tools/bench_app/local.json
 tools/bench_app/shared/
 tools/ops/ask/
 __pycache__/
+
+# 개인 계획과 주간 기록 (로컬에만)
+docs/TODO.md
+docs/WEEKLY_LOG.md

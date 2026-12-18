@@ -54,6 +54,22 @@ class RepoTest(unittest.TestCase):
         self.assertEqual(trial["subject"], "개발 중")
         self.assertEqual((repo.is_trial(trial["commit"]), repo.is_trial(latest["commit"])), (True, False))
 
+    def test_merge_is_shown_by_its_pull_request_title(self):
+        self.git(self.reader, "commit", "-q", "--allow-empty", "-m", "Merge pull request #1 from a/dev", "-m", "로그 고침")
+        self.assertEqual(repo.describe(repo.git("rev-parse", "HEAD"))["subject"], "로그 고침")
+
+    def test_program_tells_what_it_needs(self):
+        old = repo.read_program(repo.latest()["commit"])
+        self.assertEqual(old["needs"], ["tensorrt"], "적어 두기 전의 버전은 모두 TensorRT를 썼다")
+        (self.reader / "robot/program.json").write_text('{"needs": []}', encoding="utf-8")
+        self.commit("센서 프로그램", self.reader)
+        self.assertEqual(repo.read_program(repo.trial()["commit"]), {"needs": [], "engine": None})
+        for wrong in ('{"engine": "../../a"}', '{"needs": "tensorrt"}', "[]", "{"):
+            (self.reader / "robot/program.json").write_text(wrong, encoding="utf-8")
+            self.commit(wrong, self.reader)
+            with self.assertRaises(repo.BoardError, msg=wrong):
+                repo.read_program(repo.trial()["commit"])
+
     def test_trial_needs_a_commit(self):
         (self.reader / "robot/a.txt").write_text("고치는 중", encoding="utf-8")
         with self.assertRaises(repo.BoardError):

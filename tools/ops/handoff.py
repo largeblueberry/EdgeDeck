@@ -10,6 +10,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from environment import changes_text
 from explain import ACTION_NAMES
 
 FOLDER = Path(__file__).with_name("ask")  # Git에서 제외
@@ -70,6 +71,9 @@ def build(run, report, runs, history, board, commits, program):
 
     versions = [f"- {item['name']}: {item['value'] or '설치되지 않음'}" for item in board["versions"]]
     sections.append("## 보드 (지금 설치된 것)\n" + "\n".join(versions))
+    if board.get("changes"):
+        sections.append(f"## 마지막으로 정상 배포한 때({moment(board['good']['ts'], '%Y-%m-%d %H:%M')}) 뒤에 바뀐 설치 버전\n" + "\n".join(
+            f"- {changes_text([item])}" for item in board["changes"]))
 
     lines = [f"- 버전: {about['commit'][:7]} {about['subject']}", f"- 시작: {moment(run['started_ts'], '%Y-%m-%d %H:%M:%S')}"]
     if report:
@@ -94,6 +98,10 @@ def build(run, report, runs, history, board, commits, program):
                  for miss in misses[:MAX_MISSES]]) + more)
         sections.append("## 기록에 없는 것\n" + "\n".join(f"- {name}" for name in report["missing"]))
 
+    if report and report.get("ending"):
+        ending = report["ending"]
+        sections.append("## 멈추기 직전 (기록에서 고른 줄)\n" + "\n".join(
+            f"- {moment(item['ts'])} {item['who']}: {item['text']}" + (f" [원문: {item['raw']}]" if item["raw"] else "") for item in ending["lines"]))
     if commits:
         sections.append("## 바로 앞 버전에서 바뀐 것 (커밋 제목)\n" + "\n".join(f"- {text}" for text in commits))
     near = [entry for entry in history if run["started_ts"] - 60 <= entry["ts"] <= run["last_ts"] + 60]

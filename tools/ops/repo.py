@@ -3,6 +3,7 @@
 배포하는 것은 언제나 GitHub의 main이다. 노트북이 어느 브랜치에 있는지는 상관없다. 시험할 때만 지금 커밋을 보낸다.
 """
 import functools
+import json
 import os
 import subprocess
 import sys
@@ -49,7 +50,9 @@ def succeeds(*arguments):
 def describe(commit):
     """커밋의 제목과 만든 사람. 이 노트북에 없는 커밋이면 그렇다고 알린다."""
     try:
-        subject, author, date = git("log", "-1", "--format=%s%x00%an%x00%cI", commit, "--").split("\0")
+        subject, author, date, body = git("log", "-1", "--format=%s%x00%an%x00%cI%x00%b", commit, "--").split("\0")
+        if subject.startswith("Merge pull request") and body.strip():
+            subject = body.strip().splitlines()[0]  # GitHub는 PR 제목을 본문에 넣는다
     except BoardError:
         return {"commit": commit, "subject": "(이 노트북에 없는 커밋)", "author": "", "date": ""}
     return {"commit": commit, "subject": subject, "author": author, "date": date}
@@ -75,6 +78,21 @@ def read_about(release):
         return git("show", f"{release}:{DEPLOYED}/ABOUT.md") if release else None
     except BoardError:  # 설명을 쓰기 전의 버전이거나 이 노트북에 없는 커밋
         return None
+
+
+def read_program(commit):
+    """그 버전의 프로그램이 무엇을 필요로 하는지(robot/program.json)."""
+    try:
+        wanted = json.loads(git("show", f"{commit}:{DEPLOYED}/program.json"))
+        needs, engine = wanted.get("needs", []), wanted.get("engine")
+        # 엔진은 폴더 없이 이름만 적는다. 보드의 다른 파일을 가리키지 못하게 한다
+        if not isinstance(needs, list) or engine is not None and Path(engine).name != engine:
+            raise ValueError
+        return {"needs": [str(name) for name in needs], "engine": engine}
+    except BoardError:  # 이 파일이 생기기 전의 버전. 모두 TensorRT로 추론했다
+        return {"needs": ["tensorrt"], "engine": "yolo26n_fp16.engine"}
+    except (ValueError, AttributeError, TypeError):
+        raise BoardError('robot/program.json을 읽을 수 없습니다. {"needs": ["tensorrt"], "engine": "파일 이름"} 모양인지 확인하세요.') from None
 
 
 def is_trial(commit):
