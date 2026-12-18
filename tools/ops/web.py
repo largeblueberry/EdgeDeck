@@ -16,7 +16,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import repo
-from ops import NO_WINDOW, REPO, BoardError, Unreachable, act, ask_in_terminal, change_mode, prepare_question, read_board, read_log, read_run, read_state, summarize
+from ops import (NO_WINDOW, REPO, BoardError, Unreachable, act, ask_in_terminal, change_mode, open_board_terminal, prepare_question, read_board,
+                 read_log, read_run, read_state, summarize, terminal_name)
 
 UI = Path(__file__).with_name("ui")
 ICON = Path(__file__).with_name("jetson-ops.ico")
@@ -125,7 +126,9 @@ def make_handler(address, port, job, pages, restart):
             elif self.path == "/api/open":
                 self.stay_connected()
             elif self.path == "/api/help":
-                self.reply(200, {"faq": read_faq(), "version": repo.app_version(), "home": repo.HOME})
+                self.reply(200, {"faq": read_faq(), "version": repo.app_version()["text"], "home": repo.HOME})
+            elif self.path == "/api/settings":
+                self.reply(200, {"app": repo.app_version(), "address": address, "terminal": terminal_name()})
             elif self.path == "/api/update":
                 self.reply(200, repo.find_update())
             elif self.path == "/api/job":
@@ -163,6 +166,12 @@ def make_handler(address, port, job, pages, restart):
                 return self.reply(202, {"error": ""})
             if self.path == "/api/update":
                 return self.update()
+            if self.path == "/api/terminal":
+                try:
+                    open_board_terminal(address)
+                except OSError as error:
+                    return self.reply(500, {"error": f"터미널을 열지 못했습니다: {error}"})
+                return self.reply(202, {"error": ""})
             action = self.path.removeprefix("/api/do/")
             try:
                 if self.path == "/api/ask":

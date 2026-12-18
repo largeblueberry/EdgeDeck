@@ -220,6 +220,7 @@ def main():
     try:
         vars(ops).update(DemoBoard(args.scene).replacements())
         web.read_state = lambda address: {**ops.read_state(address), "demo": True}
+        web.open_board_terminal = lambda address: None  # 예시 보드에는 접속할 곳이 없다
         print("예시 화면을 엽니다. 실제 보드에는 접속하지 않습니다. 창을 닫으면 끝납니다.", flush=True)
         web.serve("demo", args.port)
         return 0

@@ -269,3 +269,12 @@ class ActTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TerminalTest(unittest.TestCase):
+    def test_terminal_can_ask_questions(self):
+        """사람이 쓰는 창이다. BatchMode가 있으면 처음 보는 보드에서 yes를 물을 수 없다."""
+        for use_wt in (True, False):
+            command = ops.terminal_command("me@192.168.0.10", use_wt)
+            self.assertEqual(command[-2:], ["ssh", "me@192.168.0.10"])
+            self.assertNotIn("BatchMode=yes", command)

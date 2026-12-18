@@ -16,6 +16,7 @@ import gzip
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from datetime import datetime
@@ -183,6 +184,25 @@ def prepare_question(address, run_id):
     text = handoff.build(run, report, runs, state["history"], _board or read_board(address), commits,
                          read_about(run["release"]))
     return {"question": handoff.suggest_question(run, report), "text": text, "tools": handoff.installed_tools()}
+
+
+def terminal_command(address, windows_terminal):
+    """보드에 접속한 터미널을 새 창으로 여는 명령. 사람이 쓰는 창이라 BatchMode를 넣지 않는다. 처음 보는 보드면 물어볼 수 있어야 한다.
+
+    주소는 저장할 때 형식을 검사했다(board.save_address). -로 시작하지 않아 ssh 옵션으로 읽히지 않는다.
+    """
+    if windows_terminal:
+        return ["wt", "new-tab", "--title", "Jetson 보드", "ssh", address]
+    return ["cmd", "/k", "ssh", address]  # 접속이 끊겨도 창이 바로 닫히지 않아 이유를 읽을 수 있다
+
+
+def terminal_name():
+    return "Windows 터미널" if shutil.which("wt") else "명령 프롬프트"
+
+
+def open_board_terminal(address):
+    use_wt = bool(shutil.which("wt"))
+    subprocess.Popen(terminal_command(address, use_wt), creationflags=0 if use_wt else handoff.NEW_CONSOLE)
 
 
 def ask_in_terminal(address, tool, run, text):

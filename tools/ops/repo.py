@@ -139,11 +139,21 @@ def pack(commit):
 
 # --- 이 앱 ---
 
+VERSION = Path(__file__).with_name("VERSION")  # 사람이 읽는 번호. 나눠 줄 때 올린다. 같은 번호 안의 차이는 커밋으로 본다
+
+
 def app_version():
+    """이 노트북의 앱 버전. text는 화면과 의견에 그대로 쓰는 한 줄이다: 0.1.0 (1b39f32), main이 아니면 브랜치도."""
     try:
-        return f"{git('rev-parse', '--short=7', 'HEAD')} ({git('rev-parse', '--abbrev-ref', 'HEAD')} 브랜치)"
+        number = VERSION.read_text(encoding="utf-8").strip()
+    except OSError:
+        number = "모름"
+    try:
+        commit, branch = git("rev-parse", "--short=7", "HEAD"), git("rev-parse", "--abbrev-ref", "HEAD")
     except BoardError:
-        return "모름"
+        commit, branch = "모름", "모름"
+    text = f"{number} ({commit})" if branch == "main" else f"{number} ({commit}, {branch} 브랜치)"
+    return {"number": number, "commit": commit, "branch": branch, "text": text}
 
 
 def find_update():

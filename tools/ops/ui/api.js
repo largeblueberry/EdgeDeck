@@ -32,6 +32,8 @@ export const startModeChange = (mode, password) => post("/api/mode", { mode, pas
 export const prepareQuestion = run => call("/api/ask/" + run);
 export const askInTerminal = (tool, run, text) => post("/api/ask", { tool, run, text });
 export const openLab = () => post("/api/open-lab");
+export const loadSettings = () => call("/api/settings");
+export const openTerminal = () => post("/api/terminal");
 export const logAddress = run => "/api/log/" + run;
 
 /** 이 연결이 끊기면 web.py는 화면이 닫힌 것으로 알고 꺼진다. */

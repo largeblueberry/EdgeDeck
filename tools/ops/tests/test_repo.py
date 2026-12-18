@@ -93,6 +93,18 @@ class RepoTest(unittest.TestCase):
             repo.update()
         self.assertEqual((self.reader / "robot/a.txt").read_text(encoding="utf-8"), "내가 고친 것")
 
+    def test_version_shows_number_and_commit(self):
+        """나눠 준 사람끼리 같은 버전인지 번호와 커밋으로 맞춰 본다. main이 아니면 브랜치를 함께 적는다."""
+        with patch.object(repo, "VERSION", self.reader / "VERSION"):
+            (self.reader / "VERSION").write_text("0.1.0\n", encoding="utf-8")
+            version = repo.app_version()
+            self.assertEqual(version["number"], "0.1.0")
+            self.assertEqual(version["text"], f"0.1.0 ({version['commit']})")
+            self.git(self.reader, "switch", "-q", "-c", "dev")
+            self.assertIn("dev 브랜치", repo.app_version()["text"])
+            (self.reader / "VERSION").unlink()
+            self.assertEqual(repo.app_version()["number"], "모름")
+
     def test_developer_is_not_asked_to_update(self):
         self.git(self.reader, "switch", "-q", "-c", "dev")
         self.publish("둘째 버전")
