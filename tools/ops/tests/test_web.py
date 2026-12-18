@@ -106,5 +106,20 @@ class AddressTest(unittest.TestCase):
         self.assertEqual((self.saved, self.restarted), ([], []))
 
 
+
+class BundledPythonTest(unittest.TestCase):
+    """설치 파일의 Python은 실행한 파일의 폴더를 모듈 경로에 넣지 않는다(python314._pth). -I가 같은 조건을 만든다.
+
+    Jetson Ops가 새 프로그램으로 여는 파일은 이 조건에서도 이웃 모듈을 불러와야 한다.
+    """
+
+    def test_lab_finds_its_modules(self):
+        import subprocess
+        import sys
+        result = subprocess.run([sys.executable, "-I", "-c", "import runpy, sys; runpy.run_path(sys.argv[1], run_name='check')", str(web.LAB)],
+                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        self.assertEqual(result.returncode, 0, result.stderr[-800:])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -5,14 +5,19 @@
 """
 import ctypes
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
 import webbrowser
 from tkinter import messagebox, simpledialog, ttk
+from pathlib import Path
 
-import board
-import share
+# 설치 파일의 Python은 다른 Python과 섞이지 않게 막혀 있어 이 파일의 폴더를 스스로 찾지 않는다(launch.pyw와 같다)
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import board  # noqa: E402
+import share  # noqa: E402
 
 # 이름: (목표 FPS, CPU 코어, 설명). FPS 0은 쉬지 않고 돌린다는 뜻
 PRESETS = {
