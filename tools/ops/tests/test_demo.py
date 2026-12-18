@@ -12,6 +12,8 @@ import ops
 
 
 class DemoTest(unittest.TestCase):
+    """예시 보드를 Ops에 넣어 쓴다. 진짜 보드를 쓸 때와 같은 길이다. 전역 함수를 바꿔 끼우지 않는다."""
+
     def open(self, scene):
         real_run = subprocess.run
 
@@ -19,56 +21,59 @@ class DemoTest(unittest.TestCase):
             self.assertNotEqual(command[0], "ssh")
             return real_run(command, *arguments, **options)
 
-        for patcher in (patch.object(demo, "WORK_SECONDS", 0), patch.object(ops, "fetch", lambda: True), patch.object(ops, "_reports", {}), patch.object(ops, "_runs", {}),
-                        patch.object(ops, "_board", None), patch.object(subprocess, "run", no_ssh)):
+        for patcher in (patch.object(demo, "WORK_SECONDS", 0), patch.object(ops, "fetch", lambda: True), patch.object(subprocess, "run", no_ssh)):
             patcher.start()
             self.addCleanup(patcher.stop)
         try:
-            board = demo.DemoBoard(scene)
+            self.board = demo.DemoBoard(scene)
         except ops.BoardError as error:  # 기록을 일부만 받은 저장소
             self.skipTest(str(error))
-        patcher = patch.multiple(ops, **board.replacements())
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        return board
+        return ops.Ops(self.board)
 
     def test_running_board(self):
-        self.open("ok")
-        state = ops.read_state("demo")
-        self.assertEqual((state["level"], state["running"]), ("ok", True))
+        board = self.open("ok")
+        state = board.read_state()
+        self.assertEqual((state["level"], state["running"], state["demo"]), ("ok", True, True))
         self.assertEqual([run["ended"]["title"] for run in state["runs"][1:]],
                          ["메모리가 부족해 강제로 꺼졌습니다", "새 버전을 배포하려고 멈췄습니다"])
-        self.assertEqual(sorted(item["name"] for item in ops.read_board("demo")["changes"]), ["USB 직렬 장치(MCU)", "numpy"])
+        self.assertEqual(sorted(item["name"] for item in board.read_board()["changes"]), ["USB 직렬 장치(MCU)", "numpy"])
         for run in state["runs"]:
-            self.assertTrue(ops.read_run("demo", run["run"])["points"])
-            self.assertIn("## 이 실행", ops.prepare_question("demo", run["run"])["text"])
+            self.assertTrue(board.read_run(run["run"])["points"])
+            self.assertIn("## 이 실행", board.prepare_question(run["run"])["text"])
 
     def test_crashed_board(self):
-        self.open("crash")
-        state = ops.read_state("demo")
+        state = self.open("crash").read_state()
         self.assertEqual((state["running"], state["title"]), (False, "메모리가 부족해 강제로 꺼졌습니다"))
 
     def test_every_button(self):
-        self.open("ok")
-        old, new = ops.read_state("demo")["current"]["commit"], ops.latest()["commit"]
-        self.assertTrue(ops.act("demo", "deploy", lambda text: None, new)["ok"])
-        self.assertEqual(ops.read_state("demo")["current"]["commit"], new)
-        self.assertEqual(ops.read_board("demo")["changes"], [])
-        ops.act("demo", "rollback", lambda text: None)
-        self.assertEqual(ops.read_state("demo")["current"]["commit"], old)
-        ops.change_mode("demo", "MAXN_SUPER", "아무 값", lambda text: None)
-        self.assertEqual(ops.read_state("demo")["power_mode"], "MAXN_SUPER")
-        ops.act("demo", "stop", lambda text: None)
-        self.assertEqual(ops.read_state("demo")["title"], "사람이 멈췄습니다")
-        ops.act("demo", "start", lambda text: None)
-        self.assertTrue(ops.read_state("demo")["running"])
+        board = self.open("ok")
+        old, new = board.read_state()["current"]["commit"], ops.latest()["commit"]
+        self.assertTrue(board.act("deploy", lambda text: None, new)["ok"])
+        self.assertEqual(board.read_state()["current"]["commit"], new)
+        self.assertEqual(board.read_board()["changes"], [])
+        board.act("rollback", lambda text: None)
+        self.assertEqual(board.read_state()["current"]["commit"], old)
+        board.change_mode("MAXN_SUPER", "아무 값", lambda text: None)
+        self.assertEqual(board.read_state()["power_mode"], "MAXN_SUPER")
+        board.act("stop", lambda text: None)
+        self.assertEqual(board.read_state()["title"], "사람이 멈췄습니다")
+        board.act("start", lambda text: None)
+        self.assertTrue(board.read_state()["running"])
 
     def test_offline_comes_and_goes(self):
         board = self.open("offline")
-        ops.read_state("demo")
-        board.opened -= demo.OFFLINE_EVERY
+        board.read_state()
+        self.board.opened -= demo.OFFLINE_EVERY
         with self.assertRaises(ops.Unreachable):
-            ops.read_state("demo")
+            board.read_state()
+
+    def test_two_boards_do_not_share_what_they_read(self):
+        """보드마다 Ops가 따로다. 예전에는 모듈 전역 캐시라 보드를 바꾸면 옛 보드의 실행이 섞일 수 있었다."""
+        first = self.open("ok")
+        run = first.read_state()["runs"][0]["run"]
+        second = ops.Ops(demo.DemoBoard("crash"))
+        self.assertIn(run, first._runs)
+        self.assertNotIn(run, second._runs)
 
 
 if __name__ == "__main__":

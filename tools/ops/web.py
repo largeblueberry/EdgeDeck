@@ -1,4 +1,7 @@
-"""노트북에서만 열리는 화면. 일은 모두 ops.py의 함수가 하고, 여기서는 주고받기만 한다.
+"""노트북에서만 열리는 화면. 일은 모두 ops.Ops가 하고, 여기서는 주고받기만 한다.
+
+프로그램 하나, 주소 하나(127.0.0.1:8091)다. 첫 화면, 예시, 내 보드는 세션(session.Session)을 바꿔서 넘어간다.
+프로그램을 다시 켜는 것은 업데이트로 코드가 바뀌었을 때뿐이다(docs/ARCHITECTURE.md).
 
 화면을 모두 닫으면 이 프로그램도 꺼진다. 브라우저 프로세스가 끝나는 것으로는 알 수 없다. 이미 켜진 Edge가
 창만 넘겨받고 새 프로세스는 바로 끝나기 때문이다. 그래서 화면이 이어 두는 연결(/api/open)을 센다.
@@ -16,24 +19,44 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import repo
-from start import PatientBind
-from ops import (NO_WINDOW, REPO, BoardError, Unreachable, act, ask_in_terminal, change_mode, open_board_terminal, prepare_question, read_board,
-                 read_log, read_run, read_state, save_address, summarize, terminal_name)
+from boards import NO_WINDOW, terminal_name
+from errors import BoardError, Unreachable
+from ops import summarize
+from repo import REPO
+from session import DEMO, SETUP
 
 UI = Path(__file__).with_name("ui")
 ICON = Path(__file__).with_name("jetson-ops.ico")
 LAB = REPO / "tools/bench_app/app.py"  # 측정 화면을 여기로 옮기기 전까지 버튼으로 연다
 NAME = "jetson-ops"
-START_NAME = "jetson-ops-start"  # 같은 포트에서 먼저 뜨는 첫 화면(start.py). 둘 다 이 앱이다
 TITLE = "Jetson Ops"  # ui/index.html의 제목과 같아야 열린 창을 찾는다
 FIRST_OPEN_SECONDS = 60  # 처음 화면이 열릴 때까지 기다리는 시간
 MAX_BODY = 1024 * 1024
 FAQ = REPO / "docs/FAQ.md"
-FIRST_SCREEN = "JETSON_OPS_FIRST_SCREEN"  # 예시 화면에서 "첫 화면으로"를 눌렀다. launch.pyw가 첫 화면을 다시 연다
-RESTARTED = "JETSON_OPS_RESTARTED"  # 업데이트하고 다시 켜졌다는 표시. 이미 열린 창이 다시 이어진다
+RESTARTED = "JETSON_OPS_RESTARTED"  # 업데이트하고 다시 켜졌다. 값은 그때의 세션(예시였으면 예시로 돌아온다). 열린 창이 다시 이어진다
 CLOSE_SECONDS = 5  # 새로 고침도 잠깐 끊긴다. 이만큼 기다려 보고 끈다
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 ACTIONS = ("deploy", "rollback", "start", "stop")
+
+
+class PatientBind:
+    """포트를 열다 WinError 10014(잘못된 주소)가 나면 잠깐 쉬고 새 소켓으로 다시 연다.
+
+    어떤 PC에서는 소켓을 연달아 열면 이 오류가 대부분의 시도에서 난다. 원인은 모른다(TROUBLESHOOTING 2026-12-16).
+    2026-12-18 이 노트북에서 잰 값: 쉬지 않고 다시 열면 100번 중 77번은 100번 시도해도 못 열었고,
+    0.2초 쉬고 다시 열면 100번 모두 3번 안에 열렸다. 넉넉히 10초까지 기다린다.
+    """
+    RETRY_SECONDS = 0.2
+    TRIES = 50
+
+    def __init__(self, *args, **kwargs):
+        for tried in range(1, self.TRIES + 1):
+            try:
+                return super().__init__(*args, **kwargs)  # 실패하면 소켓은 스스로 닫는다
+            except OSError as error:
+                if getattr(error, "winerror", None) != 10014 or tried == self.TRIES:
+                    raise
+                time.sleep(self.RETRY_SECONDS)
 
 
 class Server(PatientBind, ThreadingHTTPServer):
@@ -42,6 +65,10 @@ class Server(PatientBind, ThreadingHTTPServer):
     def handle_error(self, request, client_address):
         if not isinstance(sys.exc_info()[1], ConnectionError):  # 답하는 중에 창을 닫은 것은 오류가 아니다
             super().handle_error(request, client_address)
+
+
+class NoBoard(BoardError):
+    """첫 화면에서는 보드가 없다. 화면은 이 답(409, setup)을 받으면 첫 화면을 보여 준다."""
 
 
 class OpenPages:
@@ -77,6 +104,12 @@ class Job:
         with self._lock:
             return {**self._state, "steps": list(self._state["steps"])}
 
+    def clear(self):
+        """세션을 바꿀 때 옛 보드의 끝난 작업 결과를 지운다."""
+        with self._lock:
+            if not self._state["running"]:
+                self._state = {"running": False, "steps": [], "ok": None, "message": ""}
+
     def start(self, work):
         """work(say)를 따로 돌린다. say(문장)로 진행을 알리고 결과 기록을 돌려주는 함수다."""
         with self._lock:
@@ -108,57 +141,60 @@ def read_faq():
     return [{"question": question.strip(), "answer": answer.strip()} for question, _, answer in (part.partition("\n") for part in parts)]
 
 
-def make_handler(address, port, job, pages, restart):
+def make_handler(session, port, job, pages, restart):
     # 시작할 때 있는 파일만 내준다. 주소를 경로로 쓰지 않아서 ui 폴더 밖은 열 수 없다
     files = {"/" + file.relative_to(UI).as_posix(): file for file in UI.rglob("*") if file.suffix in CONTENT_TYPES}
     files["/"] = files["/index.html"]
     started_at = time.time_ns()  # 업데이트한 화면이 예전 프로그램과 새 프로그램을 구분한다
     allowed_hosts = (f"127.0.0.1:{port}", f"localhost:{port}")
 
+    def board_ops():
+        _, ops = session.current()
+        if ops is None:
+            raise NoBoard("아직 보드를 고르지 않았습니다.")
+        return ops
+
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             if self.headers.get("Host") not in allowed_hosts:
-                self.reply(403, {"error": "허용하지 않은 주소"})
-            elif self.path in files:
+                return self.reply(403, {"error": "허용하지 않은 주소"})
+            if self.path in files:
                 file = files[self.path]
-                self.reply(200, file.read_bytes(), CONTENT_TYPES[file.suffix])
-            elif self.path == "/icon.ico":
-                self.reply(200, ICON.read_bytes(), "image/x-icon")
-            elif self.path == "/api/name":
-                self.reply(200, {"name": NAME, "started": started_at})
-            elif self.path == "/api/open":
-                self.stay_connected()
-            elif self.path == "/api/help":
-                self.reply(200, {"faq": read_faq(), "version": repo.app_version()["text"], "home": repo.HOME})
-            elif self.path == "/api/settings":
-                self.reply(200, {"app": repo.app_version(), "address": address, "terminal": terminal_name()})
-            elif self.path == "/api/update":
-                self.reply(200, repo.find_update())
-            elif self.path == "/api/job":
-                self.reply(200, job.read())
-            elif self.path in ("/api/state", "/api/board"):
-                try:
-                    self.reply(200, (read_state if self.path == "/api/state" else read_board)(address))
-                except BoardError as error:
-                    self.reply(503 if isinstance(error, Unreachable) else 502, {"error": str(error)})
-            elif self.path.startswith("/api/ask/"):
-                try:
-                    self.reply(200, prepare_question(address, self.path.removeprefix("/api/ask/")))
-                except BoardError as error:
-                    self.reply(502, {"error": str(error)})
-            elif self.path.startswith("/api/run/"):
-                try:
-                    self.reply(200, {"report": read_run(address, self.path.removeprefix("/api/run/"))})
-                except BoardError as error:
-                    self.reply(502, {"error": str(error)})
-            elif self.path.startswith("/api/log/"):
-                run = self.path.removeprefix("/api/log/")
-                try:
-                    self.reply(200, read_log(address, run), "application/gzip", f"{run}.jsonl.gz")
-                except BoardError as error:
-                    self.reply(404, {"error": str(error)})
-            else:
-                self.reply(404, {"error": "없는 주소"})
+                return self.reply(200, file.read_bytes(), CONTENT_TYPES[file.suffix])
+            if self.path == "/icon.ico":
+                return self.reply(200, ICON.read_bytes(), "image/x-icon")
+            if self.path == "/api/name":
+                return self.reply(200, {"name": NAME, "started": started_at})
+            if self.path == "/api/open":
+                return self.stay_connected()
+            if self.path == "/api/session":
+                return self.reply(200, session.describe())
+            if self.path == "/api/help":
+                return self.reply(200, {"faq": read_faq(), "version": repo.app_version()["text"], "home": repo.HOME})
+            if self.path == "/api/settings":
+                return self.reply(200, {"app": repo.app_version(), **session.describe(), "terminal": terminal_name()})
+            if self.path == "/api/update":
+                return self.reply(200, repo.find_update())
+            if self.path == "/api/job":
+                return self.reply(200, job.read())
+            try:
+                if self.path == "/api/state":
+                    return self.reply(200, board_ops().read_state())
+                if self.path == "/api/board":
+                    return self.reply(200, board_ops().read_board())
+                if self.path.startswith("/api/ask/"):
+                    return self.reply(200, board_ops().prepare_question(self.path.removeprefix("/api/ask/")))
+                if self.path.startswith("/api/run/"):
+                    return self.reply(200, {"report": board_ops().read_run(self.path.removeprefix("/api/run/"))})
+                if self.path.startswith("/api/log/"):
+                    run = self.path.removeprefix("/api/log/")
+                    return self.reply(200, board_ops().read_log(run), "application/gzip", f"{run}.jsonl.gz")
+            except NoBoard as error:
+                return self.reply(409, {"error": str(error), "setup": True})
+            except BoardError as error:
+                missing = self.path.startswith("/api/log/")
+                return self.reply(503 if isinstance(error, Unreachable) else 404 if missing else 502, {"error": str(error)})
+            self.reply(404, {"error": "없는 주소"})
 
         def do_POST(self):
             # 다른 웹사이트가 이 화면 몰래 배포를 누르지 못하게 한다. 다른 사이트는 X-Ops 머리글을 붙여 보낼 수 없다
@@ -169,38 +205,53 @@ def make_handler(address, port, job, pages, restart):
                 return self.reply(202, {"error": ""})
             if self.path == "/api/update":
                 return self.update()
-            if self.path == "/api/address":
-                return self.change_address()
-            if self.path == "/api/first-screen":
-                if job.read()["running"]:
-                    return self.reply(409, {"error": "보드 작업이 끝난 뒤에 할 수 있습니다."})
-                os.environ[FIRST_SCREEN] = "1"  # 다시 켜지는 프로그램이 이어받는다
-                self.reply(202, {"error": ""})
-                return restart()
-            if self.path == "/api/terminal":
-                try:
-                    open_board_terminal(address)
-                except OSError as error:
-                    return self.reply(500, {"error": f"터미널을 열지 못했습니다: {error}"})
-                return self.reply(202, {"error": ""})
+            if self.path == "/api/session":
+                return self.change_session()
             action = self.path.removeprefix("/api/do/")
             try:
+                ops = board_ops()
+                if self.path == "/api/terminal":
+                    ops.open_terminal()
+                    return self.reply(202, {"error": ""})
                 if self.path == "/api/ask":
-                    ask_in_terminal(address, *self.read_body("tool", "run", "text"))
+                    ops.ask_in_terminal(*self.read_body("tool", "run", "text"))
                     return self.reply(202, {"error": ""})
                 if self.path == "/api/mode":
                     mode, password = self.read_body("mode", "password")
                 seen = self.read_body("commit")[0] if action == "deploy" else None
+            except NoBoard as error:
+                return self.reply(409, {"error": str(error), "setup": True})
             except BoardError as error:
                 return self.reply(400, {"error": str(error)})
+            except OSError as error:
+                return self.reply(500, {"error": f"터미널을 열지 못했습니다: {error}"})
             if self.path == "/api/mode":
-                work = lambda say: change_mode(address, mode, password, say)
+                work = lambda say: ops.change_mode(mode, password, say)
             elif action in ACTIONS:
-                work = lambda say: act(address, action, say, seen)
+                work = lambda say: ops.act(action, say, seen)
             else:
                 return self.reply(404, {"error": "없는 동작"})
             started = job.start(work)
             self.reply(202 if started else 409, {"error": "" if started else "다른 작업이 진행 중입니다."})
+
+        def change_session(self):
+            """첫 화면, 예시, 내 보드 사이를 옮긴다. 프로그램은 그대로 돈다."""
+            if job.read()["running"]:
+                return self.reply(409, {"error": "보드 작업이 끝난 뒤에 할 수 있습니다."})
+            try:
+                wanted, address = self.read_body("mode", "address", optional=("address",))
+                if wanted == SETUP:
+                    session.use_setup()
+                elif wanted == DEMO:
+                    session.use_demo()
+                elif wanted == "board":
+                    session.use_board(address)
+                else:
+                    raise BoardError("없는 화면입니다.")
+            except BoardError as error:
+                return self.reply(400, {"error": str(error)})
+            job.clear()  # 옛 보드의 끝난 작업 결과가 새 보드 새로고침 때 뜨지 않게 지운다
+            self.reply(200, session.describe())
 
         def update(self):
             if job.read()["running"]:
@@ -212,22 +263,11 @@ def make_handler(address, port, job, pages, restart):
             self.reply(202, {"error": ""})
             restart()
 
-        def change_address(self):
-            """주소를 잘못 적었을 때 앱 안에서 고칠 수 있어야 한다. 저장하고 다시 켜서 새 주소로 연다."""
-            if job.read()["running"]:
-                return self.reply(409, {"error": "보드 작업이 끝난 뒤에 바꿀 수 있습니다."})
-            try:
-                save_address(self.read_body("address")[0].strip())
-            except BoardError as error:
-                return self.reply(400, {"error": str(error)})
-            self.reply(202, {"error": ""})
-            restart()
-
-        def read_body(self, *names):
-            """받은 JSON에서 글자 값만 차례로 꺼낸다."""
+        def read_body(self, *names, optional=()):
+            """받은 JSON에서 글자 값만 차례로 꺼낸다. optional에 든 이름은 없으면 빈 글자."""
             try:
                 wanted = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), MAX_BODY)))
-                return [str(wanted[name]) for name in names]
+                return [str(wanted.get(name, "")) if name in optional else str(wanted[name]) for name in names]
             except (ValueError, KeyError, TypeError):
                 raise BoardError("잘못된 요청입니다.") from None
 
@@ -291,12 +331,12 @@ def bring_to_front():
 def is_already_open(url):
     try:
         with urllib.request.urlopen(f"{url}/api/name", timeout=2) as response:
-            return json.load(response).get("name") in (NAME, START_NAME)
+            return json.load(response).get("name") == NAME
     except (OSError, ValueError, AttributeError):
         return False
 
 
-def serve(address, port, show=open_window):
+def serve(session, port, show=open_window):
     """화면을 열고, 화면이 모두 닫힐 때까지 돈다. 하던 배포가 있으면 마치고 끝난다."""
     url = f"http://127.0.0.1:{port}"
     if is_already_open(url):
@@ -305,9 +345,11 @@ def serve(address, port, show=open_window):
         return
     job, pages, updated = Job(), OpenPages(), threading.Event()
     try:
-        server = Server(("127.0.0.1", port), make_handler(address, port, job, pages, updated.set))
+        server = Server(("127.0.0.1", port), make_handler(session, port, job, pages, updated.set))
     except OSError as error:
-        raise BoardError(f"화면을 열 수 없습니다. 다른 프로그램이 포트 {port}을(를) 쓰고 있을 수 있습니다.\n{error}") from None
+        if getattr(error, "winerror", None) == 10048:
+            raise BoardError(f"다른 프로그램이 포트 {port}을(를) 쓰고 있어 열 수 없습니다. 그 프로그램을 닫고 다시 열어 주세요.") from None
+        raise BoardError(f"이 PC에서 화면을 열 포트를 열지 못했습니다. 잠시 뒤 다시 열어 주세요. 계속되면 PC를 다시 시작해 주세요.\n{error}") from None
 
     def close_when_unused():
         while not updated.is_set() and not pages.all_closed() or job.read()["running"]:
@@ -315,7 +357,10 @@ def serve(address, port, show=open_window):
         server.shutdown()
 
     threading.Thread(target=close_when_unused, daemon=True).start()
-    if not os.environ.pop(RESTARTED, None):
+    restarted = os.environ.pop(RESTARTED, None)
+    if restarted == DEMO and session.current()[0] == SETUP:
+        session.use_demo()  # 예시를 보다 업데이트했으면 예시로 돌아온다
+    if restarted is None:
         show(url)
     try:
         server.serve_forever()
@@ -324,4 +369,4 @@ def serve(address, port, show=open_window):
     finally:
         server.server_close()
     if updated.is_set():  # 새로 받은 코드는 새 프로그램으로 켜야 쓰인다. 포트를 놓은 뒤라야 겹치지 않는다
-        subprocess.Popen([sys.executable, *sys.argv], env={**os.environ, RESTARTED: "1"}, creationflags=NO_WINDOW)
+        subprocess.Popen([sys.executable, *sys.argv], env={**os.environ, RESTARTED: session.current()[0]}, creationflags=NO_WINDOW)

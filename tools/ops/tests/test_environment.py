@@ -10,10 +10,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 OPS = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(OPS), str(OPS.parent / "board_check"), str(OPS.parent / "bench_app")]
+sys.path[:0] = [str(OPS), str(OPS.parent / "board_check")]
 
-import board
 import board_check
+import boards
 import board_side
 from environment import check_engine, check_needs, find_changes
 
@@ -145,13 +145,14 @@ class PowerModeTest(unittest.TestCase):
         """보드에 보낸 명령들."""
         sent = []
 
-        def ssh(address, command, stdin=None, timeout=30):
+        def text(command, stdin=None, timeout=30):
             sent.append(command)
-            return type("Result", (), {"stdout": conf if "nvpmodel.conf" in command else "", "stderr": "", "returncode": 0})()
-        with patch.object(board, "_ssh", ssh), patch.object(board, "read_status", return_value={"mode": "25W", "busy": False}):
+            return 0, conf if "nvpmodel.conf" in command else "", ""
+        board = boards.SshBoard("board")
+        with patch.object(board, "text", text), patch.object(board, "power_mode", return_value=("25W", False)):
             try:
-                board.change_power_mode("board", "25W", "secret")
-            except board.BoardError:
+                board.change_power_mode("25W", "secret")
+            except boards.BoardError:
                 pass
         return [command for command in sent if "sudo" in command]
 

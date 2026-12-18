@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""보드 없이 화면을 본다. 보드 흉내를 내는 가짜를 끼워 넣고, 판단과 문장과 화면은 실제 코드를 그대로 쓴다.
+"""보드 없이 화면을 본다. DemoBoard는 진짜 보드와 같은 Board 인터페이스에 지어낸 값으로 답한다.
+판단과 문장과 화면은 실제 코드(ops.Ops, web)를 그대로 쓴다. 첫 화면의 "예시로 둘러보기"도 이것이다.
 
   python tools/ops/demo.py           잘 돌고 있는 보드. 버튼을 눌러 볼 수 있다
   python tools/ops/demo.py crash     메모리가 부족해 꺼진 보드
@@ -16,12 +17,11 @@ import tempfile
 import time
 from datetime import datetime
 from pathlib import Path
-from subprocess import CompletedProcess
 
-import ops
 import repo
-import web
 from board_side import collect_facts, good_versions
+from boards import Board, explain_connection
+from errors import BoardError, Unreachable
 
 SCENES = ("ok", "crash", "offline")
 PORT = 8092  # 진짜 화면(8091)과 함께 열 수 있다
@@ -60,12 +60,15 @@ def make_events(run, seconds, misses=(), leak=False, ending=None):
     return events
 
 
-class DemoBoard:
-    def __init__(self, scene):
+class DemoBoard(Board):
+    demo = True
+    name = "예시 보드"
+
+    def __init__(self, scene="ok"):
         self.scene, self.opened, self.mode = scene, time.time(), "25W"
         commits = repo.git("log", "-3", "--format=%h", "--abbrev=10", repo.MAIN, "--", repo.DEPLOYED).split()
         if len(commits) < 3:
-            raise ops.BoardError("예시에 쓸 커밋을 찾지 못했습니다. 저장소를 git clone으로 받았는지 확인하세요.")
+            raise BoardError("예시에 쓸 커밋을 찾지 못했습니다. 저장소를 git clone으로 받았는지 확인하세요.")
         _, self.current, old = commits  # 가장 새것은 남겨 둔다. 배포 버튼을 눌러 볼 수 있다
         now, minute = self.opened, 60
         crashed = now - (18 if scene == "crash" else 120) * minute
@@ -162,13 +165,14 @@ class DemoBoard:
         self.history.append(self._entry(action, commit, before, mode=mode))
         return self.history[-1]
 
-    # --- ops.py의 함수 대신 들어가는 것 ---
+    # --- Board 인터페이스 ---
 
-    def on_board(self, address, command, *arguments, script=None, timeout=None):
+    def _maybe_offline(self):
         if self.scene == "offline" and (time.time() - self.opened) // OFFLINE_EVERY % 2:
-            raise ops.Unreachable(ops.explain_connection(""))
-        if command == "--json":
-            return self._report()
+            raise Unreachable(explain_connection(""))
+
+    def call(self, command, *arguments, timeout=90):
+        self._maybe_offline()
         if command == "status":
             return self._status()
         if command == "preflight":
@@ -188,33 +192,28 @@ class DemoBoard:
             self._activate("deploy", arguments[0])
             self.good = {"ts": time.time(), "commit": arguments[0], "versions": json.loads(arguments[1])}
         else:
-            raise ops.BoardError(f"예시에 없는 동작입니다: {command}")
+            raise BoardError(f"예시에 없는 동작입니다: {command}")
         return self.history[-1]
 
-    def read_log(self, address, run_id):
+    def check(self):
+        self._maybe_offline()
+        return self._report()
+
+    def send_release(self, commit, archive):
+        time.sleep(WORK_SECONDS)  # 어디에도 보내지 않는다
+
+    def read_log(self, run_id):
         run = next((run for run in self.runs if run["run"] == run_id), None)
         if not run:
-            raise ops.BoardError("기록을 찾을 수 없습니다.")
+            raise BoardError("기록을 찾을 수 없습니다.")
         return gzip.compress("".join(json.dumps(event) + "\n" for event in self._events(run)).encode())
 
-    def change_power_mode(self, address, mode, password):
+    def change_power_mode(self, mode, password):
         time.sleep(WORK_SECONDS)  # 비밀번호는 보지 않고 버린다
         self.mode = mode
 
-    def ssh(self, address, command, stdin, timeout):
-        """배포할 파일을 보내는 때만 불린다. 어떤 경우에도 진짜 ssh를 부르지 않는다."""
-        time.sleep(WORK_SECONDS)
-        return CompletedProcess(command, 0, b"", b"")
-
-    def replacements(self):
-        return {name: getattr(self, name) for name in ("on_board", "read_log", "change_power_mode", "ssh")}
-
-
-def pretend(scene="ok"):
-    """이 프로그램 안의 보드 통신을 가짜로 바꾼다. 처음 켤 때의 "예시로 둘러보기"도 이것을 쓴다."""
-    vars(ops).update(DemoBoard(scene).replacements())
-    web.read_state = lambda address: {**ops.read_state(address), "demo": True}
-    web.open_board_terminal = lambda address: None  # 예시 보드에는 접속할 곳이 없다
+    def open_terminal(self):
+        pass  # 예시 보드에는 접속할 곳이 없다
 
 
 def main():
@@ -224,12 +223,14 @@ def main():
     args = parser.parse_args()
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
+    from session import Session
+    import web
     try:
-        pretend(args.scene)
+        session = Session.for_demo(args.scene)
         print("예시 화면을 엽니다. 실제 보드에는 접속하지 않습니다. 창을 닫으면 끝납니다.", flush=True)
-        web.serve("demo", args.port)
+        web.serve(session, args.port)
         return 0
-    except ops.BoardError as error:
+    except BoardError as error:
         print(error, file=sys.stderr)
         return 1
 

@@ -38,11 +38,10 @@ Name: "korean"; MessagesFile: "compiler:Languages\Korean.isl"
 Name: "desktopicon"; Description: "바탕 화면에 아이콘 만들기"
 
 [InstallDelete]
-; 함께 넣은 Python과 Git은 통째로 바꾼다
+; 설치 폴더는 통째로 바꾼다. 사용자 데이터는 이 폴더 밖(%LOCALAPPDATA%\Jetson Ops)에 있다(docs/ARCHITECTURE.md).
+; 0.1.x는 앱 폴더 안에 데이터를 두었다. 지우기 전에 PrepareToInstall이 데이터 폴더로 복사한다. 복사하지 못하면 설치를 멈춘다
 Type: filesandordirs; Name: "{app}\runtime"
-; Git 기록은 새것으로 통째로 바꾼다. 업데이트로 쌓인 기록 위에 덮어쓰면 섞여서 꼬일 수 있다.
-; 앱 폴더의 나머지는 지우지 않고 덮어쓴다. 보드 주소(tools\bench_app\local.json)와 측정 결과가 그 안에 있다
-Type: filesandordirs; Name: "{app}\app\.git"
+Type: filesandordirs; Name: "{app}\app"
 
 [Files]
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
@@ -55,8 +54,56 @@ Name: "{autodesktop}\Jetson Ops"; Filename: "{app}\runtime\python\pythonw.exe"; 
 Filename: "{app}\runtime\python\pythonw.exe"; Parameters: """{app}\app\tools\ops\launch.pyw"""; WorkingDir: "{app}\app\tools\ops"; Description: "Jetson Ops 열기"; Flags: postinstall nowait skipifsilent
 
 [UninstallDelete]
-; 업데이트로 받은 파일, 보드 주소, AI에게 넘긴 기록까지 이 폴더 안에 있다. 모두 지운다
+; 업데이트로 받은 파일까지 이 폴더 안에 있다. 모두 지운다. 사용자 데이터(보드 주소, 측정 결과, 보고서)는 남긴다
 Type: filesandordirs; Name: "{app}"
 
 [Messages]
-korean.FinishedLabel=설치를 마쳤습니다. 지우면 이 폴더의 파일과 저장한 보드 주소가 모두 지워집니다. 보드에 등록한 SSH 키(사용자 폴더의 .ssh)는 남습니다.
+korean.FinishedLabel=설치를 마쳤습니다. 보드 주소와 측정 결과는 %LOCALAPPDATA%\Jetson Ops에 있어 앱을 지우거나 다시 깔아도 남습니다.
+
+[Code]
+// 데이터 폴더. 시험할 때는 /DataDir=로 바꾼다. 앱(paths.py)도 %LOCALAPPDATA%\Jetson Ops를 쓴다
+function DataDir(): String;
+begin
+  Result := ExpandConstant('{param:DataDir|{localappdata}\Jetson Ops}');
+end;
+
+// 이미 있으면 그대로 둔다(데이터 폴더의 것이 더 새것이다). 복사에 실패하면 False
+function CopyIfMissing(Source, Target: String): Boolean;
+begin
+  Result := True;
+  if FileExists(Source) and not FileExists(Target) then
+    Result := ForceDirectories(ExtractFileDir(Target)) and FileCopy(Source, Target, True);
+end;
+
+function CopyFiles(Source, Target, Pattern: String): Boolean;
+var
+  Found: TFindRec;
+begin
+  Result := True;
+  if FindFirst(Source + '\' + Pattern, Found) then
+  try
+    repeat
+      if (Found.Attributes and FILE_ATTRIBUTE_DIRECTORY) = 0 then
+        Result := CopyIfMissing(Source + '\' + Found.Name, Target + '\' + Found.Name) and Result;
+    until not FindNext(Found);
+  finally
+    FindClose(Found);
+  end;
+end;
+
+// 설치가 앱 폴더를 지우기 전에 불린다. 0.1.x가 앱 폴더 안에 둔 데이터를 데이터 폴더로 복사한다.
+// 보드 주소는 legacy-local.json으로 두고, 앱이 처음 켤 때 settings.json으로 옮긴다(store.py)
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  Tools, Data: String;
+  Copied: Boolean;
+begin
+  Result := '';
+  Tools := ExpandConstant('{app}\app\tools');
+  Data := DataDir();
+  Copied := CopyIfMissing(Tools + '\bench_app\local.json', Data + '\legacy-local.json');
+  Copied := CopyFiles(Tools + '\bench\results', Data + '\results', '*.json') and Copied;
+  Copied := CopyFiles(Tools + '\bench_app\shared', Data + '\reports', '*.html') and Copied;
+  if not Copied then
+    Result := '예전 버전의 보드 주소나 측정 결과를 ' + Data + '로 옮기지 못해 설치를 멈췄습니다. 아무것도 지우지 않았습니다.';
+end;

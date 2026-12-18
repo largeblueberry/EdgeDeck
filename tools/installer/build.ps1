@@ -56,12 +56,16 @@ Write-Host "Cloning $Branch from $From"
 if ($LASTEXITCODE -ne 0) { throw 'git clone failed' }
 if ($WorkingTree) {
   # The installed app will see these as local edits and will not update itself. Never hand this build out.
-  $changed = @(& $git -C $From diff --name-only HEAD) + @(& $git -C $From ls-files --others --exclude-standard)
+  $changed = @(& $git -C $From diff --name-only --no-renames HEAD) + @(& $git -C $From ls-files --others --exclude-standard)
   foreach ($name in $changed | Where-Object { $_ -and (Test-Path (Join-Path $From $_)) }) {
     $target = Join-Path "$stage\app" $name
     New-Item -ItemType Directory -Force (Split-Path -Parent $target) | Out-Null
     Copy-Item -Force (Join-Path $From $name) $target
     Write-Host "Trial: copied $name"
+  }
+  foreach ($name in $changed | Where-Object { $_ -and -not (Test-Path (Join-Path $From $_)) }) {
+    Remove-Item -Force -ErrorAction SilentlyContinue (Join-Path "$stage\app" $name)  # deleted or renamed in the working tree
+    Write-Host "Trial: removed $name"
   }
 }
 & $git -C "$stage\app" remote set-url origin $home_url  # updates always come from GitHub, even for a local trial build

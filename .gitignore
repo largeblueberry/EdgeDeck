@@ -4,7 +4,8 @@ agy.md
 docs/01_EXITGUARD_LESSONS.md
 reviews/
 
-# 실험 앱: 보드 주소와 만든 공유 페이지
+# 0.1.x까지 앱 폴더 안에 두던 사용자 데이터. 지금은 %LOCALAPPDATA%\Jetson Ops에 둔다(docs/ARCHITECTURE.md).
+# 예전 파일이 남아 있어도 올라가지 않게 남겨 둔다
 tools/bench_app/local.json
 tools/bench_app/shared/
 tools/ops/ask/

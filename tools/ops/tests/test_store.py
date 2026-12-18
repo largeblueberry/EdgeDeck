@@ -1,0 +1,75 @@
+"""사용자 데이터는 앱 코드 폴더 밖에 두고, 잃지 않는다. 실제 데이터 폴더와 저장소의 예전 파일은 쓰지 않는다."""
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import paths
+import store
+
+
+class StoreTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.data = Path(folder.name) / "data"
+        self.old = Path(folder.name) / "old-local.json"  # 예전에 앱 폴더 안에 두던 주소 파일 대신
+        for patcher in (patch.dict(os.environ, {paths.DATA_ENV: str(self.data)}), patch.object(store, "legacy_files", lambda: [self.old])):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def test_data_is_outside_the_app(self):
+        with patch.dict(os.environ, {"LOCALAPPDATA": r"C:\Users\a\AppData\Local"}):
+            os.environ.pop(paths.DATA_ENV)
+            data = paths.data()
+        self.assertEqual(data, Path(r"C:\Users\a\AppData\Local") / "Jetson Ops")
+        self.assertFalse(data.is_relative_to(paths.CODE))
+
+    def test_save_and_load(self):
+        self.assertEqual(store.load_address(), "")
+        store.save_address("me@192.168.0.10")
+        self.assertEqual(store.load_address(), "me@192.168.0.10")
+        self.assertEqual(json.loads(paths.settings().read_text(encoding="utf-8"))["format"], store.FORMAT)
+        self.assertEqual(list(paths.settings().parent.glob("*.tmp")), [], "다 쓴 임시 파일은 남지 않는다")
+
+    def test_wrong_address_is_not_saved(self):
+        for wrong in ("-oProxyCommand=x", "me@a b", ""):
+            with self.assertRaises(store.BoardError, msg=wrong):
+                store.save_address(wrong)
+        self.assertFalse(paths.settings().exists())
+
+    def test_half_written_file_is_kept_aside_not_overwritten(self):
+        paths.settings().parent.mkdir(parents=True)
+        paths.settings().write_text('{"board": "me@192.168', encoding="utf-8")  # 쓰다가 꺼진 파일
+        self.assertEqual(store.load_address(), "")
+        kept = list(paths.settings().parent.glob("settings.json.broken-*"))
+        self.assertEqual(len(kept), 1, "읽을 수 없는 파일은 지우지 않고 옆에 둔다")
+        self.assertEqual(kept[0].read_text(encoding="utf-8"), '{"board": "me@192.168')
+
+    def test_old_address_is_moved_in_once_and_the_old_file_stays(self):
+        self.old.write_text(json.dumps({"board": "old@192.168.0.9"}), encoding="utf-8")
+        self.assertEqual(store.load_address(), "old@192.168.0.9")
+        self.assertTrue(paths.settings().exists())
+        self.assertTrue(self.old.exists(), "원본은 지우지 않는다")
+        store.save_address("new@192.168.0.10")
+        self.assertEqual(store.load_address(), "new@192.168.0.10", "옮긴 뒤에는 예전 파일을 다시 읽지 않는다")
+
+    def test_file_saved_by_notepad_is_read(self):
+        """메모장과 PowerShell 5.1은 UTF-8 파일 맨 앞에 BOM을 붙인다. 그래도 주소를 잃지 않는다."""
+        self.old.write_bytes(b"\xef\xbb\xbf" + json.dumps({"board": "old@192.168.0.9"}).encode())
+        self.assertEqual(store.load_address(), "old@192.168.0.9")
+        paths.settings().write_bytes(b"\xef\xbb\xbf" + json.dumps({"board": "me@192.168.0.10"}).encode())
+        self.assertEqual(store.load_address(), "me@192.168.0.10")
+
+    def test_bad_old_address_is_not_moved(self):
+        self.old.write_text(json.dumps({"board": "-oProxyCommand=x"}), encoding="utf-8")
+        self.assertEqual(store.load_address(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

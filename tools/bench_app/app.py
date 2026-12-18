@@ -5,14 +5,21 @@
 """
 import ctypes
 import queue
+import sys
 import threading
 import time
 import tkinter as tk
 import webbrowser
 from tkinter import messagebox, simpledialog, ttk
+from pathlib import Path
 
-import board
-import share
+# 설치 파일의 Python은 다른 Python과 섞이지 않게 막혀 있어 이 파일의 폴더를 스스로 찾지 않는다(launch.pyw와 같다).
+# 보드 접속, 주소, 데이터 폴더는 Jetson Ops의 공용 모듈(tools/ops)을 쓴다. 실험실 → 공용 모듈 한쪽으로만 기댄다
+HERE = Path(__file__).resolve().parent
+sys.path[:0] = [str(HERE), str(HERE.parent / "ops")]
+
+import measure  # noqa: E402
+import share  # noqa: E402
 
 # 이름: (목표 FPS, CPU 코어, 설명). FPS 0은 쉬지 않고 돌린다는 뜻
 PRESETS = {
@@ -42,7 +49,7 @@ class App(tk.Tk):
         self.geometry(f"{width}x{height}+20+20")
         self.minsize(min(self._px(900), width), min(self._px(600), height))
         self.messages = queue.Queue()  # 다른 스레드가 화면에 시킬 일
-        self.address = board.load_address()
+        self.address = measure.load_address()
         self.working = False  # 모드 변경이나 측정 중
         self.measuring = False
         self.stopping = False
@@ -97,7 +104,7 @@ class App(tk.Tk):
         top.pack(fill="x")
         ttk.Button(top, text="보드 주소", command=self._ask_address).pack(side="right")
         self.mode_buttons = {}
-        for mode in reversed(board.POWER_MODES):
+        for mode in reversed(measure.POWER_MODES):
             button = ttk.Button(top, text=f"{mode}로 바꾸기", command=lambda m=mode: self._change_mode(m), state="disabled")
             button.pack(side="right", padx=(0, 8))
             self.mode_buttons[mode] = button
@@ -178,7 +185,7 @@ class App(tk.Tk):
             return
         self.checking = True
         address = self.address
-        self._in_background(lambda: board.read_status(address), self._show_status)
+        self._in_background(lambda: measure.read_status(address), self._show_status)
 
     def _show_status(self, status, error):
         self.checking = False
@@ -206,8 +213,8 @@ class App(tk.Tk):
         if not address:
             return
         try:
-            board.save_address(address.strip())
-        except board.BoardError as error:
+            measure.save_address(address.strip())
+        except measure.BoardError as error:
             messagebox.showerror("보드 주소", str(error), parent=self)
             return
         self.address = address.strip()
@@ -224,7 +231,7 @@ class App(tk.Tk):
         self._enable(False)
         self.message.configure(text=f"{mode}로 바꾸는 중")
         address = self.address
-        self._in_background(lambda: board.change_power_mode(address, mode, password), lambda _, error: self._mode_changed(mode, error))
+        self._in_background(lambda: measure.change_power_mode(address, mode, password), lambda _, error: self._mode_changed(mode, error))
 
     def _mode_changed(self, mode, error):
         self.working = False
@@ -249,12 +256,12 @@ class App(tk.Tk):
 
         def work():
             # 다른 사람이 그 사이 시작했을 수 있으므로 시작 직전에 다시 본다
-            if board.read_status(address)["busy"]:
-                raise board.BoardError("보드에서 이미 다른 측정이 돌고 있습니다.")
-            process = board.start_bench(address, fps, cpu, seconds)
+            if measure.read_status(address)["busy"]:
+                raise measure.BoardError("보드에서 이미 다른 측정이 돌고 있습니다.")
+            process = measure.start_bench(address, fps, cpu, seconds)
             output = process.communicate()[0]
             if process.returncode != 0:
-                raise board.BoardError(output.strip()[-800:] or "측정에 실패했습니다.")
+                raise measure.BoardError(output.strip()[-800:] or "측정에 실패했습니다.")
         self._in_background(work, self._finished)
         self._tick()
 
@@ -268,7 +275,7 @@ class App(tk.Tk):
         self.stop_button.configure(state="disabled")
         self.message.configure(text="멈추는 중")
         address = self.address
-        self._in_background(lambda: board.stop_bench(address), self._stop_sent)
+        self._in_background(lambda: measure.stop_bench(address), self._stop_sent)
 
     def _stop_sent(self, _, error):
         if error and self.measuring:
@@ -295,7 +302,7 @@ class App(tk.Tk):
     # --- 결과 ---
 
     def _show_results(self):
-        self.results = {item["file"]: item for item in board.load_results()}
+        self.results = {item["file"]: item for item in measure.load_results()}
         self.table.delete(*self.table.get_children())
         for name, item in self.results.items():
             self.table.insert("", "end", iid=name, values=[item[key] for key, _, _ in TABLE])
@@ -311,7 +318,7 @@ class App(tk.Tk):
             if error:
                 messagebox.showerror("보고서", f"보고서를 만들지 못했습니다.\n{error}", parent=self)
                 return self.message.configure(text="보고서를 만들지 못했습니다.")
-            self.message.configure(text=f"보고서를 만들었습니다. 브라우저의 '보고서 다운로드'로 저장하세요. (사본: bench_app\\shared\\{path.name})" if path else "보고서 만들기를 취소했습니다.")
+            self.message.configure(text=f"보고서를 만들었습니다. 브라우저의 '보고서 다운로드'로 저장하세요. (사본: {path})" if path else "보고서 만들기를 취소했습니다.")
         self._in_background(lambda: share.ask_in_browser(chosen, webbrowser.open), done)
 
     def _close(self):

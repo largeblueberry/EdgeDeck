@@ -32,15 +32,15 @@ class RepoTest(unittest.TestCase):
     def git(self, folder, *arguments):
         subprocess.run(["git", "-C", str(folder), "-c", "user.name=t", "-c", "user.email=t@t", *arguments], check=True, capture_output=True)
 
-    def commit(self, subject, folder=None):
+    def commit(self, subject, folder=None, where="robot/a.txt"):
         folder = folder or self.writer
-        (folder / "robot").mkdir(exist_ok=True)
-        (folder / "robot/a.txt").write_text(subject, encoding="utf-8")
+        (folder / where).parent.mkdir(parents=True, exist_ok=True)
+        (folder / where).write_text(subject, encoding="utf-8")
         self.git(folder, "add", ".")
         self.git(folder, "commit", "-q", "-m", subject)
 
-    def publish(self, subject):
-        self.commit(subject)
+    def publish(self, subject, where="robot/a.txt"):
+        self.commit(subject, where=where)
         self.git(self.writer, "push", "-q", "origin", "main")
 
     def test_main_is_deployed_from_any_branch(self):
@@ -80,13 +80,16 @@ class RepoTest(unittest.TestCase):
 
     def test_update(self):
         self.assertEqual(repo.find_update()["new"], [])
-        self.publish("둘째 버전")
-        self.assertEqual(len(repo.find_update()["new"]), 1)
+        self.publish("로봇 코드만 고침")
+        self.assertEqual(repo.find_update()["new"], [], "robot/만 바뀌면 앱을 다시 켤 일이 없다. 배포할 새 버전으로만 보인다")
+        self.publish("앱 고침", where="tools/ops/a.py")
+        self.assertEqual(repo.find_update()["new"], [f"{repo.git('rev-parse', '--short=7', repo.MAIN)} 앱 고침"])
         repo.update()
-        self.assertEqual((self.reader / "robot/a.txt").read_text(encoding="utf-8"), "둘째 버전")
+        self.assertEqual((self.reader / "tools/ops/a.py").read_text(encoding="utf-8"), "앱 고침")
+        self.assertEqual((self.reader / "robot/a.txt").read_text(encoding="utf-8"), "로봇 코드만 고침", "받을 때는 둘 다 받는다")
 
     def test_update_keeps_local_work(self):
-        self.publish("둘째 버전")
+        self.publish("둘째 버전", where="tools/ops/a.py")
         (self.reader / "robot/a.txt").write_text("내가 고친 것", encoding="utf-8")
         self.assertTrue(repo.find_update()["blocked"])
         with self.assertRaises(repo.BoardError):

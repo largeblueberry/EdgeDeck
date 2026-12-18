@@ -48,7 +48,7 @@ cd "$env:LOCALAPPDATA\Programs\Jetson Ops\app"
    건너뛰면 배포가 "추론 엔진: 없음"으로 막히지만, 보드 환경 화면은 볼 수 있습니다
 ## 저장소로 쓰기 (개발하는 사람)
 
-Git과 Python이 있으면 저장소에서 바로 켤 수 있습니다. 고친 코드를 보드에서 시험할 때 씁니다.
+Git과 Python이 있으면 저장소에서 바로 켤 수 있습니다. 고친 코드를 보드에서 시험할 때 씁니다. 모듈의 경계와 데이터 위치는 [ARCHITECTURE](../../docs/ARCHITECTURE.md)에 있습니다. 설치본과 같은 데이터 폴더(`%LOCALAPPDATA%\Jetson Ops`)를 씁니다.
 
 ```powershell
 git clone https://github.com/largeblueberry/JetsonNavPrep.git
@@ -70,7 +70,7 @@ Python은 설치 첫 화면에서 **Add python.exe to PATH**를 켜세요. 설�
 | 화면에 나온 말 | 할 일 |
 | --- | --- |
 | 보드가 이 노트북을 모릅니다 | 준비 3번을 다시 하세요 |
-| 보드에 연결할 수 없습니다 | 보드 전원과 네트워크를 확인하세요. 주소를 바꾸려면 `python tools\ops\ops.py status --board 계정@새주소`를 실행하세요 |
+| 보드에 연결할 수 없습니다 | 보드 전원과 네트워크를 확인하세요. 주소를 바꾸려면 설정 화면의 '보드 주소 바꾸기'를 쓰세요 |
 | 추론 엔진: 없음, 또는 다른 TensorRT로 만들었음 | 아래 "엔진 다시 만들기"를 따라 하세요 |
 
 ## 엔진 다시 만들기

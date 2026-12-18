@@ -1,9 +1,8 @@
 """고른 결과를 파일 하나짜리 웹 페이지로 만든다. 보드 주소와 계정은 들어가지 않는다."""
 from datetime import datetime
 from html import escape
-from pathlib import Path
 
-SHARED = Path(__file__).resolve().parent / "shared"  # Git에서 제외
+import paths  # 실험실(app.py)이 tools/ops를 경로에 넣는다
 
 COLUMNS = [
     ("date", "날짜"), ("mode", "전원 모드"), ("condition", "조건"), ("model", "모델"), ("seconds", "시간"),
@@ -73,8 +72,9 @@ def make_page(results, title, memo):
         memo=f"<p>{escape(memo).replace(chr(10), '<br>')}</p>" if memo else "",  # 여러 줄 설명의 줄바꿈을 지킨다
         timelines=f"<h2>시간에 따른 변화</h2>{timelines}" if timelines else "",
     )
-    SHARED.mkdir(exist_ok=True)
-    path = SHARED / filename
+    folder = paths.reports()  # 앱 폴더가 아니라 데이터 폴더
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / filename
     path.write_text(page, encoding="utf-8")
     return path
 
@@ -137,7 +137,7 @@ def ask_in_browser(results, open_url, title="Jetson Orin Nano 추론 측정"):
                 return self._send(200, DONE.format(text="취소했습니다."))
             path = make_page(results, form.get("title", [""])[0].strip() or title, form.get("memo", [""])[0].strip())
             answer["path"] = path
-            # 만든 페이지를 바로 보여 준다. 파일은 shared 폴더에 남는다
+            # 만든 페이지를 바로 보여 준다. 파일은 데이터 폴더의 reports에 남는다
             self._send(200, path.read_text(encoding="utf-8"))
 
         def log_message(self, *_):

@@ -8,18 +8,18 @@ import shutil
 import subprocess
 import time
 from datetime import datetime
-from pathlib import Path
 
+import paths
 from environment import changes_text
 from explain import ACTION_NAMES
-
-FOLDER = Path(__file__).with_name("ask")  # Git에서 제외
 NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
 MAX_MISSES = 40
 KEEP_SECONDS = 7 * 24 * 3600
 
 # 터미널에서 부를 수 있는 AI. 파일을 고치거나 명령을 실행하기 전에 사람에게 묻는 방식으로 연다
 TOOLS = {"claude": ["--permission-mode", "manual"], "agy": ["--mode", "plan", "-i"]}
+# 저장소 밖의 글(데이터 폴더)을 읽게 허락하는 방법. 없는 AI는 읽을 때 사람에게 묻는다
+ALLOW_FOLDER = {"claude": "--add-dir"}
 
 HOW_TO_ANSWER = """\
 ## 답하는 방법
@@ -131,15 +131,19 @@ def installed_tools():
 
 
 def open_terminal(tool, run, text, raw, folder):
-    """글과 원본 기록을 파일로 두고 새 터미널에서 AI를 연다. 글은 명령줄에 넣지 않는다. 길고 따옴표가 섞여 있다."""
-    FOLDER.mkdir(exist_ok=True)
-    for old in FOLDER.iterdir():  # 원본 기록은 하나에 수십 MB다. 쌓이지 않게 지난 것을 지운다
+    """글과 원본 기록을 파일로 두고 새 터미널에서 AI를 연다. 글은 명령줄에 넣지 않는다. 길고 따옴표가 섞여 있다.
+
+    AI는 저장소(folder)에서 연다. robot 폴더의 코드를 볼 수 있어야 한다. 글은 앱 폴더가 아니라 데이터 폴더에 둔다.
+    """
+    place = paths.ask()
+    place.mkdir(parents=True, exist_ok=True)
+    for old in place.iterdir():  # 원본 기록은 하나에 수십 MB다. 쌓이지 않게 지난 것을 지운다
         if time.time() - old.stat().st_mtime > KEEP_SECONDS:
             old.unlink()
-    question, log = FOLDER / f"{run}.md", FOLDER / f"{run}.jsonl"
+    question, log = place / f"{run}.md", place / f"{run}.jsonl"
     question.write_text(text, encoding="utf-8")
     log.write_bytes(raw)
-    place = FOLDER.relative_to(folder).as_posix()
-    prompt = (f"{place}/{run}.md 파일을 읽고 맨 위의 질문에 답해 주세요. 더 필요하면 원본 기록 {place}/{run}.jsonl과 robot 폴더의 코드를 보세요. "
+    prompt = (f"{question.as_posix()} 파일을 읽고 맨 위의 질문에 답해 주세요. 더 필요하면 원본 기록 {log.as_posix()}과 robot 폴더의 코드를 보세요. "
               "파일을 고치거나 보드에 접속하지 마세요.")
-    subprocess.Popen([shutil.which(tool), *TOOLS[tool], prompt], cwd=folder, creationflags=NEW_CONSOLE)
+    allow = [ALLOW_FOLDER[tool], str(place)] if tool in ALLOW_FOLDER else []
+    subprocess.Popen([shutil.which(tool), *TOOLS[tool], *allow, prompt], cwd=folder, creationflags=NEW_CONSOLE)
