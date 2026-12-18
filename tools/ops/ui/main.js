@@ -103,7 +103,7 @@ async function refresh() {
     if (error.status === 503) connection.failed();  // 보드가 답하지 않을 때만. 다른 오류는 끊긴 것이 아니다
     // 예전 상태를 지금 상태처럼 보여 주지 않는다
     app.offline = error instanceof api.AppClosed
-      ? { title: "이 화면의 프로그램이 꺼졌습니다", detail: "이 창을 닫고 Jetson Ops를 다시 열어 주세요." }
+      ? { title: "이 화면의 프로그램이 꺼졌습니다", detail: "이 창을 닫고 EdgeDeck을 다시 열어 주세요." }
       : { title: "보드 상태를 알 수 없습니다", detail: error.message };
   }
   draw();

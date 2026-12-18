@@ -29,7 +29,7 @@ def hold_mutex():
 def alert(text):
     """tkinter 없이 윈도우 알림창을 띄운다."""
     import ctypes
-    ctypes.windll.user32.MessageBoxW(None, text, "Jetson Ops", 0x10 | 0x40000)  # 오류 아이콘, 맨 위
+    ctypes.windll.user32.MessageBoxW(None, text, "EdgeDeck", 0x10 | 0x40000)  # 오류 아이콘, 맨 위
 
 
 def read_port(argv):

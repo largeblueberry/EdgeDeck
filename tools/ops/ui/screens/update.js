@@ -58,7 +58,7 @@ async function start() {
     await startUpdate();
     $("update-title").textContent = "다시 켜는 중입니다";
     if (await waitForRestart(before)) return;
-    $("update-title").textContent = "받았습니다. 이 창을 닫고 Jetson Ops를 다시 열어 주세요.";
+    $("update-title").textContent = "받았습니다. 이 창을 닫고 EdgeDeck을 다시 열어 주세요.";
   } catch (error) {
     restarting = false;
     $("update-title").textContent = "업데이트하지 못했습니다";
