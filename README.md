@@ -18,7 +18,7 @@
 | 4 | 블랙박스: 프로그램이 죽어도 남는 기록 | |
 | 5 | ROS 2 노드 하나 연결 (공개 rosbag) + 보드 설정 자동화 | **마감: 2027년 1월 첫 주.** 12/28에 빠듯하면 4보다 먼저 합니다 |
 
-자세한 할 일은 [할 일](docs/TODO.md)에, 이유는 [기록](docs/TROUBLESHOOTING.md)에 있습니다.
+정한 이유는 [기록](docs/TROUBLESHOOTING.md)에 있습니다.
 
 ### 배포 화면 쓰는 법
 
@@ -57,8 +57,6 @@
 | [docs/08_DEPLOY_AND_LOGS.md](docs/08_DEPLOY_AND_LOGS.md) | 배포와 로그 설계 |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | 의견 보내기, 브랜치 규칙, 코드 고치는 법 |
 | [docs/FAQ.md](docs/FAQ.md) | 자주 묻는 것. 앱 화면에도 나옵니다 |
-| [docs/WEEKLY_LOG.md](docs/WEEKLY_LOG.md) | 금요일 30분 점검 기록 |
-| [docs/TODO.md](docs/TODO.md) | 다음에 할 일과 끝났다고 보는 기준 |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | 결정 목록. 무엇을 정했고 이유가 어디에 있는지 |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 막힌 것, 선택지, 고른 이유 |
 | [docs/study/](docs/study/README.md) | 같이 만든 코드를 골라 직접 다시 짜 보는 학습 기록 |
