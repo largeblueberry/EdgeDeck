@@ -2,6 +2,7 @@
 
 설치 파일로 깔았으면 함께 넣은 Python과 Git을 쓴다. 폴더 모양은 tools/installer/README.md에 있다.
 """
+import argparse
 import os
 import sys
 import traceback
@@ -31,20 +32,30 @@ def alert(text):
     ctypes.windll.user32.MessageBoxW(None, text, "Jetson Ops", 0x10 | 0x40000)  # 오류 아이콘, 맨 위
 
 
+def read_port(argv):
+    """--port N이 있으면 그 포트를, 없으면 기본 포트(8091)를 돌려준다."""
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--port", type=int, default=PORT)
+    args, _ = parser.parse_known_args(argv)
+    return args.port
+
+
 def main():
-    mutex = hold_mutex()  # noqa: F841  프로그램이 끝날 때까지 쥐고 있어야 한다
+    port = read_port(sys.argv[1:])
+    # 설치 파일은 정식 포트(8091)의 앱만 닫으면 된다. 개발용 포트(예: 8093)는 설치 뮤텍스를 걸지 않는다
+    mutex = hold_mutex() if port == PORT else None  # noqa: F841  프로그램이 끝날 때까지 쥐고 있어야 한다
     try:
         from errors import BoardError
         from session import Session
         from web import bring_to_front, is_already_open, open_window, serve
     except Exception:
         return alert("앱 파일을 읽지 못했습니다. 다시 설치해 주세요.\n\n" + traceback.format_exc()[-1500:])
-    url = f"http://127.0.0.1:{PORT}"
+    url = f"http://127.0.0.1:{port}"
     try:
         if is_already_open(url):  # 아이콘을 또 눌렀다. 새로 띄우지 않고 열린 창을 보여 준다
-            return bring_to_front() or open_window(url)
+            return (bring_to_front() if port == PORT else False) or open_window(url)
         # 저장한 주소가 있으면 그 보드, 없으면 첫 화면. 고르고 바꾸는 것은 모두 같은 프로그램 안에서 한다
-        serve(Session.from_settings(), PORT)
+        serve(Session.from_settings(), port)
     except BoardError as error:
         alert(str(error))
     except Exception:  # 아무 말 없이 꺼지면 왜 안 열리는지 알 수 없다
