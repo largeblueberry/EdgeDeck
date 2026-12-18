@@ -16,6 +16,7 @@ from pathlib import Path
 ROOT = Path.home() / "robot"
 RELEASES, LOGS, CURRENT = ROOT / "releases", ROOT / "logs", ROOT / "current"
 HISTORY = ROOT / "deploys.jsonl"
+DELETIONS = ROOT / "deletions.jsonl"
 MODELS = ROOT / "shared/models"
 UNIT = "robot-infer.service"
 UNIT_FOLDER = Path.home() / ".config/systemd/user"
@@ -282,6 +283,65 @@ def mode_changed(mode):
     return record("mode", None, None, ok=True, mode=mode)  # 프로그램과 상관없는 기록이라 버전을 적지 않는다
 
 
+def _run_summary(target):
+    """지우기 직전 실행의 버전과 마지막 사건만 꺼낸다. 파일이 깨져 있어도 삭제를 막지 않는다."""
+    release = last_event = reason = None
+    for file in sorted(target.glob("*.jsonl")):
+        try:
+            with open(file, "rb") as opened:
+                head = parse_lines(opened.read(HEAD_BYTES).decode("utf-8", errors="ignore"))
+                opened.seek(max(0, file.stat().st_size - TAIL_BYTES))
+                tail = parse_lines(opened.read().decode("utf-8", errors="ignore"))
+        except OSError:
+            continue
+        if head:
+            release = head[0].get("release")
+        if tail:
+            last_event, reason = tail[-1].get("event"), tail[-1].get("reason")
+        if head or tail:
+            break
+    return release, last_event, reason
+
+
+def delete_run(run_id, who=""):
+    """끝난 실행 하나의 기록 폴더를 지운다. 가장 최근 실행(돌고 있거나 현재 멈춤 상태의 근거)은 지우지 않는다."""
+    if not re.fullmatch(r"[0-9a-f-]+", run_id):
+        raise RuntimeError("없는 실행 번호입니다.")
+    target = LOGS / run_id
+    if target.parent != LOGS or target.is_symlink() or not target.is_dir():
+        raise RuntimeError("기록을 찾을 수 없습니다. 이미 지워졌을 수 있습니다.")
+    running = is_running()
+    files = sorted(LOGS.glob("*/*.jsonl"), key=lambda file: file.stat().st_mtime, reverse=True)
+    if files and files[0].parent.name == run_id:
+        if running:
+            raise RuntimeError("지금 돌고 있는 실행 기록은 지울 수 없습니다. 먼저 멈춘 뒤 지워 주세요.")
+        raise RuntimeError("가장 최근 실행 기록은 현재 멈춤 상태의 근거라 지울 수 없습니다. 새로 실행한 뒤 지워 주세요.")
+    if running:
+        active_invocation = service_state().get("InvocationID") or ""
+        if active_invocation:
+            for file in target.glob("*.jsonl"):
+                with open(file, "rb") as opened:
+                    head = parse_lines(opened.read(HEAD_BYTES).decode("utf-8", errors="ignore"))
+                if head and head[0].get("invocation") == active_invocation:
+                    raise RuntimeError("지금 돌고 있는 실행 기록은 지울 수 없습니다. 먼저 멈춘 뒤 지워 주세요.")
+    release, last_event, reason = _run_summary(target)
+    # 저장 공간이 가득 차서 지우는 경우가 있어 폴더를 먼저 지워 공간을 비운 뒤 감사 기록을 쓴다
+    shutil.rmtree(target)
+    ip = (os.environ.get("SSH_CONNECTION") or "").split()[:1]
+    entry = {"ts": round(time.time(), 3), "boot": BOOT_ID.read_text().split("-")[0], "run": run_id,
+             "release": release, "last_event": last_event, "reason": reason,
+             "who": str(who or "")[:80], "ip": ip[0] if ip else ""}
+    audit_saved = True
+    try:
+        with open(DELETIONS, "a", encoding="utf-8") as file:
+            file.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            file.flush()
+            os.fsync(file.fileno())
+    except OSError:
+        audit_saved = False
+    return {"ok": True, "deleted": run_id, "audit_saved": audit_saved}
+
+
 def preflight(engine=None):
     """engine은 배포할 프로그램이 쓰는 엔진 파일의 이름. 배포할 수 있는지 판단할 재료. 판단은 노트북의 environment.py가 한다."""
     linger = subprocess.run(["loginctl", "show-user", str(os.getuid()), "-p", "Linger", "--value"], capture_output=True, text=True)
@@ -380,6 +440,18 @@ def read_runs():
     return runs
 
 
+def brief():
+    """보드 현황 카드 한 장에 필요한 상태. 끝난 실행은 저장된 facts.json을 읽어 가볍고, 상세와 판정이 완전히 같다."""
+    state, running = service_state(), is_running()
+    since = int(state.get("ActiveEnterTimestampMonotonic") or 0) / 1e6
+    history = read_history()
+    return {"current": current_version(), "running": running,
+            "running_seconds": round(time.monotonic() - since, 1) if running else None,
+            "jetson": Path("/etc/nv_tegra_release").exists(),
+            "runs": read_runs(),
+            "history": [{key: value for key, value in entry.items() if key != "versions"} for entry in history[-10:]]}
+
+
 def status():
     state, running = service_state(), is_running()
     since = int(state.get("ActiveEnterTimestampMonotonic") or 0) / 1e6
@@ -397,19 +469,20 @@ def main():
     command, arguments = sys.argv[1], sys.argv[2:]
     RELEASES.mkdir(parents=True, exist_ok=True)
     try:
-        if command in ("status", "preflight"):
-            result = {"status": status, "preflight": preflight}[command](*arguments)
+        if command in ("status", "preflight", "brief"):
+            result = {"status": status, "preflight": preflight, "brief": brief}[command](*arguments)
         else:
             with open(ROOT / ".lock", "w") as lock:
                 try:
                     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    raise RuntimeError("다른 사람이 배포하는 중") from None
+                    raise RuntimeError("보드에서 다른 작업이 진행 중입니다. 잠시 뒤 다시 시도하세요.") from None
                 if command == "deploy":
                     commit, versions, *app = arguments  # 앱 버전은 0.1.0부터 보낸다
                     result = activate("deploy", commit, versions=json.loads(versions), app=json.loads(app[0]) if app else None)
                 else:
-                    result = {"rollback": rollback, "start": start, "stop": stop, "mode": mode_changed}[command](*arguments)
+                    result = {"rollback": rollback, "start": start, "stop": stop, "mode": mode_changed,
+                              "delete-run": delete_run}[command](*arguments)
     except RuntimeError as error:
         result = {"error": str(error)}
     print(json.dumps(result))

@@ -169,6 +169,8 @@ def make_handler(session, port, job, pages, restart):
                 return self.stay_connected()
             if self.path == "/api/session":
                 return self.reply(200, session.describe())
+            if self.path == "/api/boards":
+                return self.reply(200, {"mode": session.current()[0], "boards": session.overview()})
             if self.path == "/api/help":
                 return self.reply(200, {"faq": read_faq(), "version": repo.app_version()["text"], "home": repo.HOME})
             if self.path == "/api/settings":
@@ -207,6 +209,12 @@ def make_handler(session, port, job, pages, restart):
                 return self.update()
             if self.path == "/api/session":
                 return self.change_session()
+            if self.path == "/api/boards":
+                return self.add_board()
+            if self.path == "/api/boards/remove":
+                return self.remove_board()
+            if self.path == "/api/delete-run":
+                return self.delete_run()
             action = self.path.removeprefix("/api/do/")
             try:
                 ops = board_ops()
@@ -243,7 +251,7 @@ def make_handler(session, port, job, pages, restart):
                 if wanted == SETUP:
                     session.use_setup()
                 elif wanted == DEMO:
-                    session.use_demo()
+                    session.use_demo(address=address or None)
                 elif wanted == "board":
                     session.use_board(address)
                 else:
@@ -252,6 +260,29 @@ def make_handler(session, port, job, pages, restart):
                 return self.reply(400, {"error": str(error)})
             job.clear()  # 옛 보드의 끝난 작업 결과가 새 보드 새로고침 때 뜨지 않게 지운다
             self.reply(200, session.describe())
+
+        def add_board(self):
+            if job.read()["running"]:
+                return self.reply(409, {"error": "보드 작업이 끝난 뒤에 할 수 있습니다."})
+            try:
+                address, label, select = self.read_body("address", "label", "select", optional=("label", "select"))
+                entry = session.add_board(address, label=label, select=select.lower() in ("true", "1"))
+            except BoardError as error:
+                return self.reply(400, {"error": str(error)})
+            self.reply(200, {"board": entry, "session": session.describe()})
+
+        def remove_board(self):
+            if job.read()["running"]:
+                return self.reply(409, {"error": "보드 작업이 끝난 뒤에 할 수 있습니다."})
+            try:
+                address = self.read_body("address")[0]
+                before = session.active_key()
+                described = session.remove_board(address)
+                if before == address:
+                    job.clear()
+            except BoardError as error:
+                return self.reply(400, {"error": str(error)})
+            self.reply(200, described)
 
         def update(self):
             if job.read()["running"]:
@@ -262,6 +293,20 @@ def make_handler(session, port, job, pages, restart):
                 return self.reply(400, {"error": str(error)})
             self.reply(202, {"error": ""})
             restart()
+
+        def delete_run(self):
+            if job.read()["running"]:
+                return self.reply(409, {"error": "보드 작업이 끝난 뒤에 할 수 있습니다."})
+            try:
+                run_id = self.read_body("run")[0]
+                result = board_ops().delete_run(run_id)
+            except NoBoard as error:
+                return self.reply(409, {"error": str(error), "setup": True})
+            except Unreachable as error:
+                return self.reply(503, {"error": str(error)})
+            except BoardError as error:
+                return self.reply(400, {"error": str(error)})
+            self.reply(200, result)
 
         def read_body(self, *names, optional=()):
             """받은 JSON에서 글자 값만 차례로 꺼낸다. optional에 든 이름은 없으면 빈 글자."""

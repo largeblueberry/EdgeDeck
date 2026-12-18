@@ -21,6 +21,7 @@ const post = (path, body) => call(path, { method: "POST", headers: { "X-Ops": "1
 
 export const loadState = () => call("/api/state");
 export const loadRun = run => call("/api/run/" + run);
+export const deleteRun = run => post("/api/delete-run", { run });
 export const loadBoard = () => call("/api/board");
 export const loadHelp = () => call("/api/help");
 export const findUpdate = () => call("/api/update");
@@ -37,6 +38,10 @@ export const loadSettings = () => call("/api/settings");
 export const openTerminal = () => post("/api/terminal");
 /** 지금 무엇을 보고 있나: { mode: "setup" | "demo" | "board", board, address } */
 export const loadSession = () => call("/api/session");
+/** 등록된 보드 전체의 가벼운 연결 상태 목록. */
+export const loadBoards = () => call("/api/boards");
+export const addBoard = (address, label = "", select = false) => post("/api/boards", { address, label, select: select ? "true" : "" });
+export const removeBoard = address => post("/api/boards/remove", { address });
 /** 첫 화면, 예시, 내 보드 사이를 옮긴다. 프로그램은 다시 켜지지 않는다. address는 mode가 "board"일 때만. */
 export const changeSession = (mode, address = "") => post("/api/session", { mode, address });
 export const logAddress = run => "/api/log/" + run;

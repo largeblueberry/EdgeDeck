@@ -188,6 +188,25 @@ class StateTest(unittest.TestCase):
 
     def test_running(self):
         self.assertEqual(self.level(), "ok")
+
+    def test_card_and_detail_agree_on_every_state(self):
+        """카드(brief)와 상세(status)는 같은 explain_state와 runs를 써서 속도 저하까지 판정이 같다."""
+        stopped_clean = run(last_event="stop", reason="SIGTERM")
+        cases = (
+            ("정상 실행", status()),
+            ("실행 중 고장 징후", status(runs=[run(mem_free_mb=300)])),
+            ("이전 버전보다 느려짐", status(current=B, runs=[run(release=B, mean_ms=22.0), run(release=A, mean_ms=11.0)])),
+            ("첫 배포 실패", status(current=None, running=False, runs=[], history=[entry("deploy", A, ok=False, reason="엔진이 없음")])),
+            ("배포 후 시작 실패", status(running=False, runs=[stopped_clean], history=[entry("deploy", A, ok=False, reason="정상 신호 없음")])),
+            ("정상 재부팅 후 멈춤", status(running=False, runs=[run(same_boot=False, boot_ended_cleanly=True, last_event="frame")])),
+            ("메모리 부족 종료", status(running=False, runs=[run(system_lines=OOM, last_event="frame")])),
+            ("사람이 멈춤", status(running=False, runs=[stopped_clean], history=[entry("stop", A, A, ts=1001)])),
+        )
+        for name, full in cases:
+            brief = {**full, "runs": full["runs"], "history": full["history"][-10:]}
+            card, detail = explain_state(brief), explain_state(full)
+            self.assertEqual((card["level"], card["title"]), (detail["level"], detail["title"]), name)
+        self.assertEqual(explain_state(cases[2][1])["level"], "bad")
         self.assertEqual(self.level(runs=[run(recent_skipped=5)]), "bad")
         self.assertEqual(self.level(runs=[run(silent_seconds=10)]), "bad")
         self.assertEqual(self.level(runs=[]), "bad")
@@ -314,6 +333,75 @@ class AppVersionTest(unittest.TestCase):
         mine = {"number": "0.1.0", "commit": "aaaaaaa"}
         self.assertEqual(ops.app_label({"number": "0.1.0", "commit": "bbbbbbbbbb"}, mine), "0.1.0 (bbbbbbb)")
         self.assertEqual(ops.app_label({"number": "0.1.2", "commit": "bbbbbbb"}, mine), "0.1.2")
+
+
+class DeleteRunTest(unittest.TestCase):
+    def test_finished_run_folder_is_deleted_and_latest_run_is_protected(self):
+        """가장 최근 실행(돌고 있거나 멈춤 상태의 근거)은 막고, 그 이전 실행은 지우고 감사 기록을 남긴다."""
+        import json
+        import os
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            logs, deletions, boot_id = root / "logs", root / "deletions.jsonl", root / "boot_id"
+            boot_id.write_text("cd1a5eb9-0000-0000-0000-000000000000\n", encoding="utf-8")
+            old_dir, latest_dir = logs / "20261218-100000-aaaa", logs / "20261218-110000-bbbb"
+            old_dir.mkdir(parents=True)
+            latest_dir.mkdir(parents=True)
+            (old_dir / "infer.jsonl").write_text(
+                json.dumps({"event": "start", "release": A, "invocation": "inv-old"}) + "\n"
+                + json.dumps({"event": "stop", "reason": "SIGTERM"}) + "\n",
+                encoding="utf-8",
+            )
+            (old_dir / "facts.json").write_text("{}", encoding="utf-8")
+            latest_log = latest_dir / "infer.jsonl"
+            latest_log.write_text(json.dumps({"event": "start", "release": B, "invocation": "inv-live"}) + "\n", encoding="utf-8")
+            os.utime(old_dir / "infer.jsonl", (1000, 1000))
+            os.utime(latest_log, (2000, 2000))
+            with patch.object(board_side, "LOGS", logs), \
+                    patch.object(board_side, "DELETIONS", deletions), \
+                    patch.object(board_side, "BOOT_ID", boot_id), \
+                    patch.object(board_side, "service_state", lambda: {"InvocationID": "inv-live"}), \
+                    patch.dict(os.environ, {"SSH_CONNECTION": "192.168.0.23 51234 192.168.0.50 22"}):
+                with patch.object(board_side, "is_running", lambda: True):
+                    for bad in ("../logs", "a/b", "", "20261218-999999-cccc"):
+                        with self.assertRaises(RuntimeError, msg=bad):
+                            board_side.delete_run(bad)
+                    with self.assertRaises(RuntimeError) as caught:
+                        board_side.delete_run(latest_dir.name, "테스터")
+                    self.assertIn("돌고 있는", str(caught.exception))
+                with patch.object(board_side, "is_running", lambda: False):
+                    with self.assertRaises(RuntimeError) as caught:
+                        board_side.delete_run(latest_dir.name, "테스터")
+                    self.assertIn("가장 최근", str(caught.exception))
+                    self.assertTrue(latest_dir.exists())
+
+                    result = board_side.delete_run(old_dir.name, "LAPTOP-HW01")
+                    self.assertEqual(result, {"ok": True, "deleted": old_dir.name, "audit_saved": True})
+                    self.assertFalse(old_dir.exists())
+                    self.assertTrue(latest_dir.exists())
+
+            audit = [json.loads(line) for line in deletions.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(audit), 1)
+            self.assertEqual((audit[0]["run"], audit[0]["release"], audit[0]["last_event"], audit[0]["reason"]),
+                             (old_dir.name, A, "stop", "SIGTERM"))
+            self.assertEqual((audit[0]["who"], audit[0]["ip"], audit[0]["boot"]), ("LAPTOP-HW01", "192.168.0.23", "cd1a5eb9"))
+
+    def test_ops_delete_run_clears_caches_and_rejects_bad_id(self):
+        fake = MagicMock(spec=boards.Board)
+        fake.call.return_value = {"ok": True, "deleted": "20261218-100000-aaaa"}
+        service = ops.Ops(fake)
+        service._runs["20261218-100000-aaaa"] = {"run": "20261218-100000-aaaa"}
+        service._analyzed["20261218-100000-aaaa"] = {"title": "정상"}
+        with self.assertRaises(ops.BoardError):
+            service.delete_run("../secret")
+        fake.call.assert_not_called()
+        with patch.object(ops, "who_am_i", lambda: "테스터"):
+            result = service.delete_run("20261218-100000-aaaa")
+        self.assertTrue(result["ok"])
+        fake.call.assert_called_once_with("delete-run", "20261218-100000-aaaa", "테스터", timeout=30)
+        self.assertNotIn("20261218-100000-aaaa", service._runs)
+        self.assertNotIn("20261218-100000-aaaa", service._analyzed)
 
 
 if __name__ == "__main__":

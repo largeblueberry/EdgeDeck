@@ -1,19 +1,21 @@
-"""설정을 읽고 쓴다. 지금은 보드 주소 하나다. 비밀번호는 어디에도 저장하지 않는다.
+"""설정을 읽고 쓴다. 여러 보드 목록과 지금 선택한 보드 주소를 저장한다. 비밀번호는 어디에도 저장하지 않는다.
 
 데이터를 잃지 않는 것이 먼저다:
 - 쓸 때는 옆에 새 파일을 다 쓴 뒤 한 번에 바꿔 끼운다. 쓰는 중에 꺼져도 반쯤 쓴 settings.json이 남지 않는다.
 - 읽을 수 없는 파일은 덮어쓰지 않고 옆으로 옮겨 둔다(settings.json.broken).
-- 예전 위치(앱 코드 폴더 안)의 주소는 처음 읽을 때 옮겨 온다. 원본은 지우지 않는다.
+- 예전 위치(앱 코드 폴더 안)와 예전 형식(format 1)은 처음 읽을 때 옮겨 온다. 원본은 지우지 않는다.
 """
 import json
 import os
 import re
+import threading
 import time
 
 import paths
 from errors import BoardError
 
-FORMAT = 1  # 파일 모양이 바뀌면 올리고 읽을 때 옮긴다
+FORMAT = 2  # 1: board 하나, 2: boards 목록 + 지금 선택한 board
+_lock = threading.RLock()  # 동시에 두 요청이 설정을 고칠 때 한쪽이 덮어쓰지 않게 막는다
 
 
 def legacy_files():
@@ -48,17 +50,39 @@ def _read(path):
     return data
 
 
+def _normalize(data):
+    """format 1({"board": 주소})과 format 2({"board", "boards"})를 같은 모양으로 맞춘다."""
+    boards, seen = [], set()
+    raw_boards = data.get("boards") if isinstance(data.get("boards"), list) else []
+    for item in raw_boards:
+        if not isinstance(item, dict):
+            continue
+        address = str(item.get("address") or "").strip()
+        if not is_address(address) or address in seen:
+            continue
+        seen.add(address)
+        boards.append({"address": address, "label": str(item.get("label") or "").strip()[:40]})
+    active = str(data.get("board") or "").strip()
+    if is_address(active) and active not in seen:
+        boards.insert(0, {"address": active, "label": ""})
+        seen.add(active)
+    if active not in seen:
+        active = boards[0]["address"] if boards else ""
+    return {"format": FORMAT, "board": active, "boards": boards}
+
+
 def load():
-    """{"board": 주소}. 저장한 것이 없으면 빈 dict."""
-    data = _read(paths.settings())
-    if data is not None:
-        return data
-    for old in legacy_files():
-        found = _read_legacy(old)
-        if found:
-            save(board=found)
-            return {"format": FORMAT, "board": found}
-    return {}
+    """{"format": 2, "board": 활성 주소, "boards": [{"address", "label"}]}."""
+    with _lock:
+        data = _read(paths.settings())
+        if data is not None:
+            return _normalize(data)
+        for old in legacy_files():
+            found = _read_legacy(old)
+            if found:
+                save_board(found)
+                return {"format": FORMAT, "board": found, "boards": [{"address": found, "label": ""}]}
+        return {"format": FORMAT, "board": "", "boards": []}
 
 
 def _read_legacy(path):
@@ -70,7 +94,8 @@ def _read_legacy(path):
 
 
 def save(**changes):
-    write_whole(paths.settings(), json.dumps({**load_raw(), **changes, "format": FORMAT}, ensure_ascii=False, indent=2))
+    with _lock:
+        write_whole(paths.settings(), json.dumps({**load_raw(), **changes, "format": FORMAT}, ensure_ascii=False, indent=2))
 
 
 def load_raw():
@@ -87,7 +112,45 @@ def load_address():
     return load().get("board", "")
 
 
-def save_address(address):
+def load_boards():
+    return list(load().get("boards", []))
+
+
+def find_board(address):
+    return next((item for item in load_boards() if item["address"] == address), None)
+
+
+def save_board(address, label=None, *, activate=True):
+    """보드를 목록에 넣거나 이름을 바꾼다. label이 None이면 기존 이름을 유지한다."""
+    address = (address or "").strip() if isinstance(address, str) else ""
     if not is_address(address):
         raise BoardError("주소는 '계정@주소' 형식으로 적어 주세요.")
-    save(board=address)
+    clean_label = None if label is None else str(label).strip()[:40]
+    with _lock:
+        current = _normalize(load_raw())
+        boards = list(current["boards"])
+        existing = next((item for item in boards if item["address"] == address), None)
+        if existing:
+            if clean_label is not None:
+                existing["label"] = clean_label
+            entry = existing
+        else:
+            entry = {"address": address, "label": clean_label or ""}
+            boards.append(entry)
+        active = address if activate or not current["board"] else current["board"]
+        write_whole(paths.settings(), json.dumps({"format": FORMAT, "board": active, "boards": boards}, ensure_ascii=False, indent=2))
+        return dict(entry)
+
+
+def remove_board(address):
+    """보드를 목록에서 뺀다. 지금 선택한 보드였으면 남은 첫 보드로 옮기고, 없으면 빈 글자를 돌려준다."""
+    with _lock:
+        current = _normalize(load_raw())
+        boards = [item for item in current["boards"] if item["address"] != address]
+        active = current["board"] if any(item["address"] == current["board"] for item in boards) else (boards[0]["address"] if boards else "")
+        write_whole(paths.settings(), json.dumps({"format": FORMAT, "board": active, "boards": boards}, ensure_ascii=False, indent=2))
+        return active
+
+
+def save_address(address):
+    save_board(address, label=None, activate=True)

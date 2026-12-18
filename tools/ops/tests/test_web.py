@@ -142,6 +142,58 @@ class SessionTest(unittest.TestCase):
         job = self.request("/api/job")[1]
         self.assertEqual((job["ok"], job["message"]), (None, ""))
 
+    def test_delete_run_endpoint(self):
+        self.assertEqual(self.request("/api/delete-run", {"run": "20261218-100000-aaaa"})[0], 409, "첫 화면에서는 지울 보드가 없다")
+        self.request("/api/session", {"mode": "board", "address": "me@192.168.0.11"})
+        _, current_ops = self.session.current()
+        current_ops.board.call.return_value = {"ok": True, "deleted": "20261218-100000-aaaa"}
+        self.assertEqual(self.request("/api/delete-run", {"run": "20261218-100000-aaaa"}, header=False)[0], 403,
+                         "다른 웹사이트는 지울 수 없다")
+        self.assertEqual(self.request("/api/delete-run", {"run": "../bad"})[0], 400)
+        status, body = self.request("/api/delete-run", {"run": "20261218-100000-aaaa"})
+        self.assertEqual((status, body), (200, {"ok": True, "deleted": "20261218-100000-aaaa"}))
+        args, kwargs = current_ops.board.call.call_args
+        self.assertEqual((args[0], args[1], kwargs["timeout"]), ("delete-run", "20261218-100000-aaaa", 30))
+        self.assertTrue(args[2], "지운 사람(또는 노트북 이름)이 함께 넘어간다")
+
+    def test_multi_board_grid_select_and_remove(self):
+        """보드 현황 Grid는 각 보드의 brief만 읽고, 카드를 고르면 보드별 Ops 풀을 재활용한다."""
+        from errors import Unreachable
+        # 예시 화면에서는 서버에서도 보드 추가를 막는다
+        self.request("/api/session", {"mode": "demo"})
+        self.assertEqual(self.request("/api/boards", {"address": "jetson@192.168.0.50", "label": "Orin Nano"})[0], 400)
+        self.request("/api/session", {"mode": "setup"})
+
+        status, added = self.request("/api/boards", {"address": "jetson@192.168.0.50", "label": "Orin Nano"})
+        self.assertEqual((status, added["session"]["mode"], added["session"]["board_count"]), (200, "board", 1))
+        self.request("/api/boards", {"address": "pi@192.168.0.51", "label": "Pi 4"})
+
+        ops_jetson = self.session._get_or_create_ops("jetson@192.168.0.50")
+        ops_jetson.board.call.return_value = {
+            "current": "aaaaaaaaaa", "running": True, "running_seconds": 30, "jetson": True,
+            "runs": [{"release": "aaaaaaaaaa", "fps": 30, "power_mode": "25W", "samples": 1000, "window_seconds": 45,
+                      "fps_actual": 30.0, "recent_skipped": 0, "skipped_after_warmup": 0, "mean_ms": 16.3, "p99_ms": 16.6,
+                      "temp_c": 45.0, "mem_free_mb": 4000, "gpu_mhz": 306, "silent_seconds": 0.3, "same_boot": True,
+                      "boot_ended_cleanly": None, "last_event": "frame", "last_ts": 1000.0, "reason": None, "system_lines": []}],
+            "history": [{"action": "deploy", "commit": "aaaaaaaaaa", "ok": True, "ts": 0}],
+        }
+        ops_pi = self.session._get_or_create_ops("pi@192.168.0.51")
+        ops_pi.board.call.side_effect = Unreachable("보드에 연결할 수 없습니다.")
+
+        status, grid = self.request("/api/boards")
+        self.assertEqual(status, 200)
+        self.assertEqual([(b["label"], b["reachable"], b["level"], b["summary"]) for b in grid["boards"]],
+                         [("Orin Nano", True, "ok", "정상으로 돌고 있습니다"), ("Pi 4", False, "bad", "연결 안 됨")])
+
+        # 보드 전환 후 다시 돌아와도 기존 Ops를 재활용한다(make_board 중복 호출 없음)
+        self.request("/api/session", {"mode": "board", "address": "pi@192.168.0.51"})
+        self.request("/api/session", {"mode": "board", "address": "jetson@192.168.0.50"})
+        self.assertEqual(self.made.count("jetson@192.168.0.50"), 1)
+
+        # 선택된 보드를 빼면 남은 보드로, 마지막 보드까지 빼면 첫 화면으로
+        self.assertEqual(self.request("/api/boards/remove", {"address": "jetson@192.168.0.50"})[1]["board"], "pi@192.168.0.51")
+        self.assertEqual(self.request("/api/boards/remove", {"address": "pi@192.168.0.51"})[1]["mode"], "setup")
+
 
 class BundledPythonTest(unittest.TestCase):
     """설치 파일의 Python은 실행한 파일의 폴더를 모듈 경로에 넣지 않는다(python314._pth). -I가 같은 조건을 만든다.

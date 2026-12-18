@@ -15,6 +15,7 @@ import argparse
 import gzip
 import json
 import re
+import socket
 import sys
 from datetime import datetime
 
@@ -26,7 +27,7 @@ from ending import describe_ending
 from environment import changes_text, check_engine, check_linger, check_needs, find_changes
 from errors import BoardError, Unreachable  # noqa: F401  화면과 명령줄이 여기서 가져간다
 from explain import explain_reason, explain_run, explain_state
-from repo import REPO, app_version, changes, describe, fetch, is_newer_app, is_trial, latest, pack, read_about, read_program, trial, version_tuple
+from repo import REPO, app_version, changes, describe, fetch, git, is_newer_app, is_trial, latest, pack, read_about, read_program, trial, version_tuple
 from store import load_address, save_address
 
 # board_check 항목 중 배포를 막는 것: 이대로는 돌지 못하는 것만. 팀 기준과 다른 것은 알리기만 한다
@@ -47,12 +48,29 @@ class Ops:
         self._report = None  # 마지막으로 읽은 보드 환경. AI에게 넘길 글에 쓴다
         self._analyzed = {}  # 끝난 실행은 다시 받아 분석하지 않는다
 
+    def read_brief(self):
+        """보드 현황 카드 한 장의 상태. 상세 화면과 같은 explain_state로 판정해 기준이 어긋나지 않는다."""
+        raw = self.board.call("brief", timeout=10)
+        judged = explain_state(raw)
+        return {
+            "address": self.board.name,
+            "current": describe(raw["current"]) if raw.get("current") else None,
+            "running": bool(raw.get("running")),
+            "jetson": raw.get("jetson"),
+            "level": judged["level"],
+            "summary": judged["title"],
+            "reachable": True,
+            "detail": judged["detail"],
+            "demo": self.board.demo,
+        }
+
     def read_state(self):
         """화면 한 장에 필요한 것을 모두 모은다."""
         status = self.board.call("status", timeout=30)
         runs, history, current = status["runs"], status["history"], status["current"]
         for index, run in enumerate(runs):
             run["about"] = describe(run["release"]) if run["release"] else None
+            run["latest"] = index == 0
             run["live"] = status["running"] and index == 0
             if not run["live"]:
                 run["ended"] = explain_run(run, history)
@@ -98,6 +116,15 @@ class Ops:
     def read_log(self, run):
         """실행 하나의 기록 전체를 gzip으로 받는다."""
         return self.board.read_log(run)
+
+    def delete_run(self, run_id):
+        """끝난 실행 기록을 보드에서 지운다. 가장 최근 실행은 보드가 거절한다."""
+        if not re.fullmatch(r"[0-9a-f-]+", run_id):
+            raise BoardError("없는 실행 번호입니다.")
+        result = self.board.call("delete-run", run_id, who_am_i(), timeout=30)
+        self._runs.pop(run_id, None)
+        self._analyzed.pop(run_id, None)
+        return result
 
     def read_run(self, run_id):
         """실행 하나를 처음부터 끝까지 분석한 결과. 원본은 노트북으로 받아 여기서 분석한다. 추론 전에 끝났으면 None."""
@@ -196,6 +223,17 @@ class Ops:
         except BoardError as error:
             raise BoardError(f"전원 모드는 {mode}로 바꿨지만 프로그램을 다시 시작하지 못했습니다. "
                              f"상태 화면에서 멈췄다가 다시 시작하세요.\n{error}") from None
+
+
+def who_am_i():
+    """삭제 기록에 남길 작업자 이름. Git 설정 이름이 없으면 노트북 이름을 쓴다."""
+    try:
+        name = git("config", "user.name").strip()
+        if name:
+            return name[:80]
+    except BoardError:
+        pass
+    return socket.gethostname()[:80]
 
 
 def app_label(app, mine):

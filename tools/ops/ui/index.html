@@ -19,6 +19,7 @@
 </header>
 <nav aria-label="화면">
   <ul>
+    <li><a href="#boards">보드 현황</a></li>
     <li><a href="#status">상태</a></li>
     <li><a href="#board">보드 환경<span id="board-count" class="count"></span></a></li>
     <li><a href="#runs">실행 기록</a></li>
@@ -54,6 +55,14 @@
     <h1 id="trouble-title" role="status">보드를 확인하는 중입니다</h1>
     <p id="lost" hidden></p>
     <p id="trouble-detail"></p>
+  </section>
+
+  <section id="boards" hidden>
+    <div class="head">
+      <div><h1>보드 현황</h1><p id="boards-about" class="dim" role="status"></p></div>
+      <div class="buttons"><button id="boards-recheck">다시 확인</button></div>
+    </div>
+    <div id="board-grid" class="board-grid"></div>
   </section>
 
   <section id="status" hidden>
@@ -100,7 +109,7 @@
   </section>
 
   <section id="run" hidden>
-    <div class="head"><p><a href="#runs">실행 기록으로 돌아가기</a></p><div class="buttons"><button id="run-again" hidden>다시 분석</button><button id="run-save" disabled>보고서 저장</button><button id="run-ask" class="main" disabled>AI에게 물어보기</button></div></div>
+    <div class="head"><p><a href="#runs">실행 기록으로 돌아가기</a></p><div class="buttons"><button id="run-again" hidden>다시 분석</button><button id="run-delete" disabled>기록 삭제</button><button id="run-save" disabled>보고서 저장</button><button id="run-ask" class="main" disabled>AI에게 물어보기</button></div></div>
     <article id="run-report"></article>
     <p id="run-raw" class="small dim"></p>
   </section>
@@ -170,6 +179,18 @@
     <input id="password" type="password" autocomplete="new-password" required>
     <p class="small dim">이번 한 번만 쓰고 저장하지 않습니다.</p>
     <div class="buttons"><button type="button" id="mode-cancel">취소</button><button class="main">바꾸기</button></div>
+  </form>
+</dialog>
+<dialog id="board-add-dialog" aria-labelledby="board-add-title">
+  <form id="board-add-form">
+    <h2 id="board-add-title">보드 추가</h2>
+    <p class="small dim">연결할 Linux 보드의 계정과 주소를 적어 주세요.</p>
+    <label for="board-add-label">이름 <span class="small dim">(비워도 됩니다)</span></label>
+    <input id="board-add-label" autocomplete="off" placeholder="예: Orin Nano 1">
+    <label for="board-add-address">보드 주소</label>
+    <input id="board-add-address" autocomplete="off" spellcheck="false" placeholder="예: jetson@192.168.0.10" required>
+    <p id="board-add-result" class="small bad" role="status"></p>
+    <div class="buttons"><button type="button" id="board-add-cancel">취소</button><button id="board-add-save" class="main">추가</button></div>
   </form>
 </dialog>
 </body>

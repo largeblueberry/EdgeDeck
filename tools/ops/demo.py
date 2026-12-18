@@ -12,6 +12,7 @@ import argparse
 import gzip
 import json
 import random
+import re
 import sys
 import tempfile
 import time
@@ -86,6 +87,7 @@ class DemoBoard(Board):
         # 마지막으로 정상 배포한 때와 달라진 것: 누군가 numpy를 올렸고 MCU가 빠졌다
         self.good = {"ts": crashed + 5, "commit": self.current,
                      "versions": {**self._versions(), "numpy": "1.21.5", "USB 직렬 장치(MCU)": "Arduino Uno"}}
+        self.deletions = []
 
     def _run(self, release, started, seconds=None, **story):
         """seconds가 없으면 지금 도는 실행이다."""
@@ -132,6 +134,13 @@ class DemoBoard(Board):
     def _rollback_target(self):
         return next((version for version in reversed(good_versions(self.history)) if version != self.current), None)
 
+    def _brief(self):
+        return {"current": self.current, "running": self.running,
+                "running_seconds": time.time() - self.runs[-1]["started"] if self.running else None,
+                "jetson": True,
+                "runs": [self._facts(run) for run in self.runs[:-11:-1]],
+                "history": [dict(entry) for entry in self.history[-10:]]}
+
     def _status(self):
         return {"current": self.current, "running": self.running, "power_mode": self.mode, "power_modes": list(MODES), "jetson": True,
                 "result": "success", "running_seconds": time.time() - self.runs[-1]["started"] if self.running else None,
@@ -165,6 +174,20 @@ class DemoBoard(Board):
         self.history.append(self._entry(action, commit, before, mode=mode))
         return self.history[-1]
 
+    def _delete_run(self, run_id, who=""):
+        if not re.fullmatch(r"[0-9a-f-]+", run_id):
+            raise BoardError("없는 실행 번호입니다.")
+        index = next((i for i, run in enumerate(self.runs) if run["run"] == run_id), None)
+        if index is None:
+            raise BoardError("기록을 찾을 수 없습니다. 이미 지워졌을 수 있습니다.")
+        if index == len(self.runs) - 1:
+            if self.running:
+                raise BoardError("지금 돌고 있는 실행 기록은 지울 수 없습니다. 먼저 멈춘 뒤 지워 주세요.")
+            raise BoardError("가장 최근 실행 기록은 현재 멈춤 상태의 근거라 지울 수 없습니다. 새로 실행한 뒤 지워 주세요.")
+        removed = self.runs.pop(index)
+        self.deletions.append({"ts": round(time.time(), 3), "run": run_id, "release": removed["release"], "who": str(who or "")[:80]})
+        return {"ok": True, "deleted": run_id}
+
     # --- Board 인터페이스 ---
 
     def _maybe_offline(self):
@@ -173,6 +196,8 @@ class DemoBoard(Board):
 
     def call(self, command, *arguments, timeout=90):
         self._maybe_offline()
+        if command == "brief":
+            return self._brief()
         if command == "status":
             return self._status()
         if command == "preflight":
@@ -191,6 +216,8 @@ class DemoBoard(Board):
         elif command == "deploy":
             self._activate("deploy", arguments[0])
             self.good = {"ts": time.time(), "commit": arguments[0], "versions": json.loads(arguments[1])}
+        elif command == "delete-run":
+            return self._delete_run(*arguments)
         else:
             raise BoardError(f"예시에 없는 동작입니다: {command}")
         return self.history[-1]
