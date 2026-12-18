@@ -1,6 +1,6 @@
-# jetsonNavPrep
+# EdgeDeck
 
-자율주행 프로젝트(ROS 2, SLAM, Navigation, 온디바이스 AI)를 앞두고, Jetson Orin Nano 환경과 운영 도구를 미리 검증하는 작업 공간입니다.
+자율주행·엣지 AI 보드(Jetson, 라즈베리파이 등 Linux 보드)의 원클릭 배포·관측 도구 **EdgeDeck**과, Jetson Orin Nano 환경 검증 작업 공간입니다.
 
 - 보드: Jetson Orin Nano Super 개발 키트 (JetPack 6.2.1 / L4T 36.4.4)
 - 함께 쓸 수 있는 것: 라즈베리파이 4 같은 Linux 보드, USB로 연결한 MCU ([어디까지 되는지](tools/ops/README.md#jetson이-아닌-보드))
@@ -24,10 +24,10 @@
 
 Git과 Python을 따로 깔지 않아도 됩니다. 아래 링크를 누르면 최신 설치 파일이 바로 내려받아집니다.
 
-- **[Jetson Ops 설치 파일 다운로드 (Windows)](https://github.com/largeblueberry/JetsonNavPrep/releases/latest/download/JetsonOps-Setup.exe)** ([변경 내역·버전별 파일 보기](https://github.com/largeblueberry/JetsonNavPrep/releases/latest))
+- **[EdgeDeck 설치 파일 다운로드 (Windows)](https://github.com/largeblueberry/EdgeDeck/releases/latest/download/EdgeDeck-Setup.exe)** ([변경 내역·버전별 파일 보기](https://github.com/largeblueberry/EdgeDeck/releases/latest))
   - 서명하지 않은 파일이라 실행할 때 **Windows의 PC 보호** 창이 뜹니다. **추가 정보 → 실행**을 눌러 진행하세요.
 - 처음 설치하고 보드를 연결하는 순서: [준비부터 첫 배포까지](tools/ops/README.md)
-- 설치가 끝나면 바탕 화면의 **Jetson Ops** 아이콘을 누르세요. 보드 현황에서 보드를 고르면 상태(배포와 되돌리기), 보드 환경(설치된 버전), 실행 기록(왜 멈췄나, 도는 동안 무슨 일이 있었나, 보고서 저장, AI에게 물어보기), 성능 측정 화면을 쓸 수 있습니다.
+- 설치가 끝나면 바탕 화면의 **EdgeDeck** 아이콘을 누르세요. 보드 현황에서 보드를 고르면 상태(배포와 되돌리기), 보드 환경(설치된 버전), 실행 기록(왜 멈췄나, 도는 동안 무슨 일이 있었나, 보고서 저장, AI에게 물어보기), 성능 측정 화면을 쓸 수 있습니다.
 - 창을 닫으면 노트북 쪽 프로그램도 꺼집니다. 하던 배포는 마치고 꺼지고, 보드에 배포한 프로그램은 계속 돕니다.
 
 배포 버튼은 GitHub의 `main`을 보드로 보냅니다. 저장소에서 바로 개발하거나 화면 없이 쓰려면 [저장소로 쓰기](tools/ops/README.md#저장소로-쓰기-개발하는-사람) 또는 `python tools/ops/ops.py deploy`, `rollback`, `status`, `start`, `stop`을 실행하세요.

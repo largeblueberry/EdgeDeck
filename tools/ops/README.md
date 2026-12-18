@@ -1,18 +1,18 @@
-# Jetson Ops 시작하기
+# EdgeDeck 시작하기
 
-Jetson 보드에 프로그램을 배포하고, 잘 도는지 보고, 문제가 생기면 되돌리는 Windows용 도구입니다. 라즈베리파이 같은 Linux 보드에도 쓸 수 있습니다. 보드마다 한 번 준비하면 그다음부터는 아이콘만 누르면 됩니다.
+Jetson·라즈베리파이 같은 Linux 엣지 보드에 프로그램을 배포하고, 잘 도는지 보고, 문제가 생기면 되돌리는 Windows용 도구입니다. 보드마다 한 번 준비하면 그다음부터는 아이콘만 누르면 됩니다.
 
 ## 설치
 
 Git과 Python을 따로 설치하지 않아도 됩니다. 설치 파일 하나에 함께 들어 있습니다.
 
-1. **[Jetson Ops 설치 파일 다운로드 (Windows)](https://github.com/largeblueberry/JetsonNavPrep/releases/latest/download/JetsonOps-Setup.exe)** 를 눌러 바로 받아 여세요 ([변경 내역·버전별 파일](https://github.com/largeblueberry/JetsonNavPrep/releases/latest))
+1. **[EdgeDeck 설치 파일 다운로드 (Windows)](https://github.com/largeblueberry/EdgeDeck/releases/latest/download/EdgeDeck-Setup.exe)** 를 눌러 바로 받아 여세요 ([변경 내역·버전별 파일](https://github.com/largeblueberry/EdgeDeck/releases/latest))
 2. **Windows의 PC 보호** 창이 뜨면 **추가 정보**를 누른 뒤 **실행**을 누르세요. 서명하지 않은 파일이라 뜹니다
-3. 설치가 끝나면 Jetson Ops가 열립니다. 처음에는 둘 중 하나를 고르세요
+3. 설치가 끝나면 EdgeDeck이 열립니다. 처음에는 둘 중 하나를 고르세요
    - **예시로 둘러보기**: 보드 없이 지어낸 값으로 화면을 봅니다. 다음에 켜면 다시 묻습니다
    - **내 보드 연결하기**: `계정@주소`를 적습니다. 그 전에 아래 "보드 준비"를 마쳐야 접속됩니다
 
-관리자 권한 없이 사용자 폴더(`%LOCALAPPDATA%\Programs\Jetson Ops`)에 깔립니다. 지우려면 Windows 설정의 **앱**에서 Jetson Ops를 제거하세요. 저장한 보드 주소와 측정 기록(`%LOCALAPPDATA%\Jetson Ops`), 보드에 등록한 SSH 키(사용자 폴더의 `.ssh`)는 남습니다.
+관리자 권한 없이 사용자 폴더(`%LOCALAPPDATA%\Programs\Jetson Ops`, 기존 설치본 업그레이드 호환 유지)에 깔립니다. 지우려면 Windows 설정의 **앱**에서 EdgeDeck을 제거하세요. 저장한 보드 주소와 측정 기록(`%LOCALAPPDATA%\Jetson Ops`), 보드에 등록한 SSH 키(사용자 폴더의 `.ssh`)는 남습니다.
 
 새 버전은 앱이 알려 줍니다. **업데이트**를 누르면 됩니다. 지금 버전은 **설정**에 있습니다.
 
@@ -51,12 +51,12 @@ cd "$env:LOCALAPPDATA\Programs\Jetson Ops\app"
 Git과 Python이 있으면 저장소에서 바로 켤 수 있습니다. 고친 코드를 보드에서 시험할 때 씁니다. 모듈의 경계와 데이터 위치는 [ARCHITECTURE](../../docs/ARCHITECTURE.md)에 있습니다. 설치본과 같은 데이터 폴더(`%LOCALAPPDATA%\Jetson Ops`)를 씁니다.
 
 ```powershell
-git clone https://github.com/largeblueberry/JetsonNavPrep.git
-cd JetsonNavPrep
+git clone https://github.com/largeblueberry/EdgeDeck.git
+cd EdgeDeck
 python tools\ops\demo.py            # 보드 없이 예시 화면 (포트 8092). crash, offline도 있습니다
 python tools\ops\ops.py web --port 8093  # 정식 앱(8091)과 별도로 현재 브랜치 바로 확인
-powershell -ExecutionPolicy Bypass -File tools\ops\install_dev.ps1  # 바탕 화면에 'Jetson Ops (Dev)' 아이콘(포트 8093) 추가
-powershell -ExecutionPolicy Bypass -File tools\ops\install.ps1      # 저장소 기준으로 정식 'Jetson Ops' 아이콘 덮어쓰기
+powershell -ExecutionPolicy Bypass -File tools\ops\install_dev.ps1  # 바탕 화면에 'EdgeDeck (Dev)' 아이콘(포트 8093) 추가
+powershell -ExecutionPolicy Bypass -File tools\ops\install.ps1      # 저장소 기준으로 정식 'EdgeDeck' 아이콘 덮어쓰기
 ```
 
 Python은 설치 첫 화면에서 **Add python.exe to PATH**를 켜세요. 설치 파일을 만드는 법은 [tools/installer](../installer/README.md)에 있습니다.

@@ -22,7 +22,7 @@ export function draw({ session, state, board, offline }) {
     ["모델", version("모델")], ["JetPack", version("JetPack")], ["TensorRT", version("TensorRT")],
     ["전원 모드", state?.power_mode],
   ];
-  $("board-name").textContent = session?.label || board?.board || session?.board || "Jetson Ops";
+  $("board-name").textContent = session?.label || board?.board || session?.board || "EdgeDeck";
   $("first-screen").hidden = session?.mode !== "demo";
   $("facts").replaceChildren(...facts.filter(([, value]) => value).map(([name, value]) => pair(name, value)));
 

@@ -2,7 +2,7 @@
 
 ## 의견만 주고 싶다면
 
-코드를 몰라도 됩니다. Jetson Ops의 **도움말과 의견** 화면에서 적고 **의견 복사**를 눌러 알려 준 사람에게 보내 주세요. GitHub 계정이 있으면 [Issues](https://github.com/largeblueberry/JetsonNavPrep/issues)에 바로 올려도 됩니다.
+코드를 몰라도 됩니다. EdgeDeck의 **도움말과 의견** 화면에서 적고 **의견 복사**를 눌러 알려 준 사람에게 보내 주세요. GitHub 계정이 있으면 [Issues](https://github.com/largeblueberry/EdgeDeck/issues)에 바로 올려도 됩니다.
 
 ## 브랜치
 

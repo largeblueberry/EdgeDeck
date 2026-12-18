@@ -1,10 +1,10 @@
-﻿# Builds the Jetson Ops installer: bundled Python and Git, plus a clone of the GitHub main branch.
+﻿# Builds the EdgeDeck installer: bundled Python and Git, plus a clone of the GitHub main branch.
 # Usage: powershell -ExecutionPolicy Bypass -File tools\installer\build.ps1
 #        -Branch dev -From C:\path\to\repo  : build from a local branch to try it out (not for handing out)
 #        -WorkingTree                        : with -From a local repo, also copy changes that are not committed yet (trial only)
 param(
   [string]$Branch = 'main',
-  [string]$From = 'https://github.com/largeblueberry/JetsonNavPrep',
+  [string]$From = 'https://github.com/largeblueberry/EdgeDeck',
   [switch]$WorkingTree
 )
 $ErrorActionPreference = 'Stop'
@@ -13,7 +13,7 @@ $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $cache = Join-Path $here 'cache'
 $stage = Join-Path $here 'stage'
 $out = Join-Path $here 'out'
-$home_url = 'https://github.com/largeblueberry/JetsonNavPrep'
+$home_url = 'https://github.com/largeblueberry/EdgeDeck'
 
 # Pinned downloads. Change the version and the hash together.
 # MinGit hash: published on the GitHub release page. Python hash: taken from our first download (python.org does not list one for this zip).
@@ -74,13 +74,13 @@ if ($WorkingTree) {
 $version = (Get-Content "$stage\app\tools\ops\VERSION" -Raw).Trim()
 $commit = (& $git -C "$stage\app" rev-parse --short=7 HEAD).Trim()
 
-Write-Host "Building Jetson Ops $version ($commit)"
+Write-Host "Building EdgeDeck $version ($commit)"
 & $iscc /Q "/DAppVersion=$version" "/DAppCommit=$commit" "/DStage=$stage" "/DOutDir=$out" (Join-Path $here 'jetson-ops.iss')
 if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
-$setup = Join-Path $out "JetsonOps-Setup-$version.exe"
+$setup = Join-Path $out "EdgeDeck-Setup-$version.exe"
 Write-Host ("Done: {0} ({1:N0} MB)" -f $setup, ((Get-Item $setup).Length / 1MB))
 if (-not $WorkingTree -and $Branch -eq 'main') {
-  $latest = Join-Path $out 'JetsonOps-Setup.exe'
+  $latest = Join-Path $out 'EdgeDeck-Setup.exe'
   Copy-Item -Force $setup $latest
   Write-Host ("Done: {0} (fixed name for latest download link - upload BOTH files to GitHub Releases)" -f $latest)
 }

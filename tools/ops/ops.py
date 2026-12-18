@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """보드에 배포하고 되돌린다. 노트북에서 실행한다.
 
-  python tools/ops/ops.py web        화면을 연다 (바탕 화면의 Jetson Ops 아이콘과 같다)
+  python tools/ops/ops.py web        화면을 연다 (바탕 화면의 EdgeDeck 아이콘과 같다)
   python tools/ops/ops.py deploy     GitHub의 main을 배포한다
   python tools/ops/ops.py deploy --trial  지금 브랜치의 커밋을 시험으로 배포한다
   python tools/ops/ops.py rollback   이전 버전으로 되돌린다

@@ -17,7 +17,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 DEPLOYED = "robot"  # 이 폴더만 보드로 간다
 APP_PATHS = ("tools", "docs/FAQ.md")  # 이 앱의 코드와 앱이 보여 주는 글. 이것이 바뀌어야 앱 업데이트를 알린다
 MAIN = "origin/main"
-HOME = "https://github.com/largeblueberry/JetsonNavPrep"  # 의견을 받는 곳. 복사해 간 저장소에서도 여기로 모은다
+HOME = "https://github.com/largeblueberry/EdgeDeck"  # 의견을 받는 곳. 복사해 간 저장소에서도 여기로 모은다
 FETCH_SECONDS = 8
 NEVER_ASK = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}  # 로그인 창이 떠서 멈춰 있지 않게 한다
 

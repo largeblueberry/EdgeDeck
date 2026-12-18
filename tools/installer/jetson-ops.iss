@@ -1,4 +1,4 @@
-﻿; Jetson Ops 설치 파일. build.ps1이 값을 넘겨 만든다. 직접 열어 만들지 않는다.
+﻿; EdgeDeck 설치 파일. build.ps1이 값을 넘겨 만든다. 직접 열어 만들지 않는다.
 ; 관리자 권한 없이 사용자 폴더에 깐다. 앱이 스스로 업데이트하려면 깐 폴더에 쓸 수 있어야 한다.
 
 #ifndef AppVersion
@@ -7,11 +7,11 @@
 
 [Setup]
 AppId={{8D4A29CC-956C-4CF9-A6BB-AC16C5B15B78}
-AppName=Jetson Ops
+AppName=EdgeDeck
 AppVersion={#AppVersion}
-AppVerName=Jetson Ops {#AppVersion} ({#AppCommit})
-AppPublisher=JetsonNavPrep
-AppPublisherURL=https://github.com/largeblueberry/JetsonNavPrep
+AppVerName=EdgeDeck {#AppVersion} ({#AppCommit})
+AppPublisher=EdgeDeck
+AppPublisherURL=https://github.com/largeblueberry/EdgeDeck
 DefaultDirName={localappdata}\Programs\Jetson Ops
 DisableProgramGroupPage=yes
 DisableDirPage=yes
@@ -19,10 +19,10 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 OutputDir={#OutDir}
-OutputBaseFilename=JetsonOps-Setup-{#AppVersion}
+OutputBaseFilename=EdgeDeck-Setup-{#AppVersion}
 SetupIconFile={#Stage}\app\tools\ops\jetson-ops.ico
 UninstallDisplayIcon={app}\app\tools\ops\jetson-ops.ico
-UninstallDisplayName=Jetson Ops
+UninstallDisplayName=EdgeDeck
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern windows11
@@ -42,16 +42,19 @@ Name: "desktopicon"; Description: "바탕 화면에 아이콘 만들기"
 ; 0.1.x는 앱 폴더 안에 데이터를 두었다. 지우기 전에 PrepareToInstall이 데이터 폴더로 복사한다. 복사하지 못하면 설치를 멈춘다
 Type: filesandordirs; Name: "{app}\runtime"
 Type: filesandordirs; Name: "{app}\app"
+; 0.3.x 이름(Jetson Ops)에서 업그레이드할 때 옛 바로가기가 중복으로 남지 않게 지운다
+Type: files; Name: "{autodesktop}\Jetson Ops.lnk"
+Type: files; Name: "{autoprograms}\Jetson Ops.lnk"
 
 [Files]
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: recursesubdirs createallsubdirs ignoreversion
 
 [Icons]
-Name: "{autoprograms}\Jetson Ops"; Filename: "{app}\runtime\python\pythonw.exe"; Parameters: """{app}\app\tools\ops\launch.pyw"""; WorkingDir: "{app}\app\tools\ops"; IconFilename: "{app}\app\tools\ops\jetson-ops.ico"
-Name: "{autodesktop}\Jetson Ops"; Filename: "{app}\runtime\python\pythonw.exe"; Parameters: """{app}\app\tools\ops\launch.pyw"""; WorkingDir: "{app}\app\tools\ops"; IconFilename: "{app}\app\tools\ops\jetson-ops.ico"; Tasks: desktopicon
+Name: "{autoprograms}\EdgeDeck"; Filename: "{app}\runtime\python\pythonw.exe"; Parameters: """{app}\app\tools\ops\launch.pyw"""; WorkingDir: "{app}\app\tools\ops"; IconFilename: "{app}\app\tools\ops\jetson-ops.ico"
+Name: "{autodesktop}\EdgeDeck"; Filename: "{app}\runtime\python\pythonw.exe"; Parameters: """{app}\app\tools\ops\launch.pyw"""; WorkingDir: "{app}\app\tools\ops"; IconFilename: "{app}\app\tools\ops\jetson-ops.ico"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\runtime\python\pythonw.exe"; Parameters: """{app}\app\tools\ops\launch.pyw"""; WorkingDir: "{app}\app\tools\ops"; Description: "Jetson Ops 열기"; Flags: postinstall nowait skipifsilent
+Filename: "{app}\runtime\python\pythonw.exe"; Parameters: """{app}\app\tools\ops\launch.pyw"""; WorkingDir: "{app}\app\tools\ops"; Description: "EdgeDeck 열기"; Flags: postinstall nowait skipifsilent
 
 [UninstallDelete]
 ; 업데이트로 받은 파일까지 이 폴더 안에 있다. 모두 지운다. 사용자 데이터(보드 주소, 측정 결과, 보고서)는 남긴다
