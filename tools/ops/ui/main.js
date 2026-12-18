@@ -179,6 +179,7 @@ boardScreen.listen({ onMode: changeMode, onRecheck: refreshBoard });
 runScreen.listen({ onAgain: openRun, onAsk: () => askScreen.open(app.openedRun) });
 askScreen.listen();
 measureScreen.listen(() => api.openLab().catch(refresh));
+header.listen();
 helpScreen.listen(() => app);
 settingsScreen.listen(() => app);
 updateBanner.listen(() => { if (!app.busy) refresh(); });  // 배포할 버전도 새로 받은 main으로

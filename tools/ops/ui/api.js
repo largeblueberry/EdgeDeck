@@ -35,6 +35,9 @@ export const openLab = () => post("/api/open-lab");
 export const loadSettings = () => call("/api/settings");
 export const openTerminal = () => post("/api/terminal");
 export const changeAddress = address => post("/api/address", { address });
+export const backToFirstScreen = () => post("/api/first-screen");
+/** 지금 이 주소에서 답하는 프로그램의 이름. 첫 화면이면 "jetson-ops-start". 꺼져 있으면 null. */
+export const appName = () => call("/api/name").then(body => body.name, () => null);
 export const logAddress = run => "/api/log/" + run;
 
 /** 이 연결이 끊기면 web.py는 화면이 닫힌 것으로 알고 꺼진다. */

@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import repo
+from start import PatientBind
 from ops import (NO_WINDOW, REPO, BoardError, Unreachable, act, ask_in_terminal, change_mode, open_board_terminal, prepare_question, read_board,
                  read_log, read_run, read_state, save_address, summarize, terminal_name)
 
@@ -23,17 +24,19 @@ UI = Path(__file__).with_name("ui")
 ICON = Path(__file__).with_name("jetson-ops.ico")
 LAB = REPO / "tools/bench_app/app.py"  # 측정 화면을 여기로 옮기기 전까지 버튼으로 연다
 NAME = "jetson-ops"
+START_NAME = "jetson-ops-start"  # 같은 포트에서 먼저 뜨는 첫 화면(start.py). 둘 다 이 앱이다
 TITLE = "Jetson Ops"  # ui/index.html의 제목과 같아야 열린 창을 찾는다
 FIRST_OPEN_SECONDS = 60  # 처음 화면이 열릴 때까지 기다리는 시간
 MAX_BODY = 1024 * 1024
 FAQ = REPO / "docs/FAQ.md"
+FIRST_SCREEN = "JETSON_OPS_FIRST_SCREEN"  # 예시 화면에서 "첫 화면으로"를 눌렀다. launch.pyw가 첫 화면을 다시 연다
 RESTARTED = "JETSON_OPS_RESTARTED"  # 업데이트하고 다시 켜졌다는 표시. 이미 열린 창이 다시 이어진다
 CLOSE_SECONDS = 5  # 새로 고침도 잠깐 끊긴다. 이만큼 기다려 보고 끈다
 CONTENT_TYPES = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8"}
 ACTIONS = ("deploy", "rollback", "start", "stop")
 
 
-class Server(ThreadingHTTPServer):
+class Server(PatientBind, ThreadingHTTPServer):
     allow_reuse_address = False  # 윈도우에서는 켜 두면 두 프로그램이 같은 포트를 열 수 있다
 
     def handle_error(self, request, client_address):
@@ -168,6 +171,12 @@ def make_handler(address, port, job, pages, restart):
                 return self.update()
             if self.path == "/api/address":
                 return self.change_address()
+            if self.path == "/api/first-screen":
+                if job.read()["running"]:
+                    return self.reply(409, {"error": "보드 작업이 끝난 뒤에 할 수 있습니다."})
+                os.environ[FIRST_SCREEN] = "1"  # 다시 켜지는 프로그램이 이어받는다
+                self.reply(202, {"error": ""})
+                return restart()
             if self.path == "/api/terminal":
                 try:
                     open_board_terminal(address)
@@ -282,7 +291,7 @@ def bring_to_front():
 def is_already_open(url):
     try:
         with urllib.request.urlopen(f"{url}/api/name", timeout=2) as response:
-            return json.load(response).get("name") == NAME
+            return json.load(response).get("name") in (NAME, START_NAME)
     except (OSError, ValueError, AttributeError):
         return False
 

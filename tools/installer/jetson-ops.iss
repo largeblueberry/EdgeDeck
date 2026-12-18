@@ -25,7 +25,8 @@ UninstallDisplayIcon={app}\app\tools\ops\jetson-ops.ico
 UninstallDisplayName=Jetson Ops
 Compression=lzma2/max
 SolidCompression=yes
-WizardStyle=modern
+WizardStyle=modern windows11
+; 그냥 modern은 화면 배율이 높으면 체크박스를 반만 그린다(2026-12-18 캡처로 비교)
 CloseApplications=yes
 ; 앱은 창 없는 pythonw.exe라 위 설정만으로는 닫히지 않을 수 있다. launch.pyw가 켜져 있는 동안 이 이름을 걸어 두고, 설치와 제거가 닫아 달라고 묻는다
 AppMutex=JetsonOpsRunning
