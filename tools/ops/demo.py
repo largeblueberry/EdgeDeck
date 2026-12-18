@@ -134,6 +134,13 @@ class DemoBoard(Board):
     def _rollback_target(self):
         return next((version for version in reversed(good_versions(self.history)) if version != self.current), None)
 
+    def _brief(self):
+        return {"current": self.current, "running": self.running,
+                "running_seconds": time.time() - self.runs[-1]["started"] if self.running else None,
+                "jetson": True,
+                "runs": [self._facts(self.runs[-1])] if self.runs else [],
+                "history": [dict(entry) for entry in self.history[-10:]]}
+
     def _status(self):
         return {"current": self.current, "running": self.running, "power_mode": self.mode, "power_modes": list(MODES), "jetson": True,
                 "result": "success", "running_seconds": time.time() - self.runs[-1]["started"] if self.running else None,
@@ -189,6 +196,8 @@ class DemoBoard(Board):
 
     def call(self, command, *arguments, timeout=90):
         self._maybe_offline()
+        if command == "brief":
+            return self._brief()
         if command == "status":
             return self._status()
         if command == "preflight":

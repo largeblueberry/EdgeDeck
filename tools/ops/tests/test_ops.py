@@ -188,6 +188,23 @@ class StateTest(unittest.TestCase):
 
     def test_running(self):
         self.assertEqual(self.level(), "ok")
+
+    def test_card_and_detail_agree_on_every_state(self):
+        """카드(brief)와 상세(status)는 같은 explain_state를 써서 어떤 고장·재부팅 장면에서도 판정이 같다."""
+        stopped_clean = run(last_event="stop", reason="SIGTERM")
+        cases = (
+            ("정상 실행", status()),
+            ("실행 중 고장 징후", status(runs=[run(mem_free_mb=300)])),
+            ("첫 배포 실패", status(current=None, running=False, runs=[], history=[entry("deploy", A, ok=False, reason="엔진이 없음")])),
+            ("배포 후 시작 실패", status(running=False, runs=[stopped_clean], history=[entry("deploy", A, ok=False, reason="정상 신호 없음")])),
+            ("정상 재부팅 후 멈춤", status(running=False, runs=[run(same_boot=False, boot_ended_cleanly=True, last_event="frame")])),
+            ("메모리 부족 종료", status(running=False, runs=[run(system_lines=OOM, last_event="frame")])),
+            ("사람이 멈춤", status(running=False, runs=[stopped_clean], history=[entry("stop", A, A, ts=1001)])),
+        )
+        for name, full in cases:
+            brief = {**full, "runs": full["runs"][:1], "history": full["history"][-10:]}
+            card, detail = explain_state(brief), explain_state(full)
+            self.assertEqual((card["level"], card["title"]), (detail["level"], detail["title"]), name)
         self.assertEqual(self.level(runs=[run(recent_skipped=5)]), "bad")
         self.assertEqual(self.level(runs=[run(silent_seconds=10)]), "bad")
         self.assertEqual(self.level(runs=[]), "bad")

@@ -70,6 +70,26 @@ class StoreTest(unittest.TestCase):
         self.old.write_text(json.dumps({"board": "-oProxyCommand=x"}), encoding="utf-8")
         self.assertEqual(store.load_address(), "")
 
+    def test_format_1_is_normalized_to_board_list(self):
+        paths.settings().parent.mkdir(parents=True)
+        paths.settings().write_text(json.dumps({"format": 1, "board": "me@192.168.0.10"}), encoding="utf-8")
+        self.assertEqual(store.load_boards(), [{"address": "me@192.168.0.10", "label": ""}])
+        self.assertEqual(store.load_address(), "me@192.168.0.10")
+
+    def test_multiple_boards_add_preserve_label_and_remove(self):
+        store.save_board("dev@192.168.0.50", "Orin Nano")
+        store.save_board("pi@192.168.0.51", "라즈베리파이", activate=False)
+        self.assertEqual(store.load_address(), "dev@192.168.0.50")
+        self.assertEqual(store.load_boards(), [
+            {"address": "dev@192.168.0.50", "label": "Orin Nano"},
+            {"address": "pi@192.168.0.51", "label": "라즈베리파이"},
+        ])
+        store.save_address("pi@192.168.0.51")  # 다시 선택해도 기존 이름을 지우지 않는다
+        self.assertEqual(store.find_board("pi@192.168.0.51")["label"], "라즈베리파이")
+        self.assertEqual(store.remove_board("pi@192.168.0.51"), "dev@192.168.0.50")
+        self.assertEqual(store.remove_board("dev@192.168.0.50"), "")
+        self.assertEqual(store.load_boards(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

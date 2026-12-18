@@ -4,6 +4,7 @@ import * as connection from "./connection.js";
 import { $, appLabel, commitText } from "./parts.js";
 import * as askScreen from "./screens/ask.js";
 import * as boardScreen from "./screens/board.js";
+import * as boardsScreen from "./screens/boards.js";
 import * as header from "./screens/header.js";
 import * as helpScreen from "./screens/help.js";
 import * as measureScreen from "./screens/measure.js";
@@ -14,7 +15,7 @@ import * as settingsScreen from "./screens/settings.js";
 import * as setupScreen from "./screens/setup.js";
 import * as updateBanner from "./screens/update.js";
 
-const SCREENS = ["status", "board", "runs", "run", "measure", "help", "settings"];  // run은 "#run/실행번호"로 열고 메뉴에는 없다
+const SCREENS = ["boards", "status", "board", "runs", "run", "measure", "help", "settings"];  // run은 "#run/실행번호"로 열고 메뉴에는 없다
 const app = {
   session: null,  // 무엇을 보고 있나: { mode: "setup" | "demo" | "board" }. setup이면 첫 화면만 보인다
   state: null,    // 프로그램이 어떤가. 자주 읽는다
@@ -56,7 +57,7 @@ function showScreen() {
     return;
   }
   const wanted = location.hash.slice(1).split("/")[0], current = SCREENS.includes(wanted) ? wanted : "status";
-  const blocked = (Boolean(app.offline) || !app.state) && !["help", "settings"].includes(current);  // 보드가 안 될 때 도움말과 앱 버전이 가장 필요하다
+  const blocked = (Boolean(app.offline) || !app.state) && !["boards", "help", "settings"].includes(current);  // 보드가 안 될 때도 전체 보드, 도움말, 설정은 열 수 있어야 한다
   $("trouble").hidden = !blocked;
   for (const id of SCREENS) $(id).hidden = blocked || id !== current;
   for (const link of document.querySelectorAll("nav a")) {
@@ -232,11 +233,11 @@ async function changeMode(mode, password) {
 }
 
 /** 첫 화면, 예시, 내 보드 사이를 옮겼다. 옛 보드의 값은 버리고 새 보드로 다시 읽는다. */
-function sessionChanged(session) {
+function sessionChanged(session, targetHash = "#status") {
   sessionVersion += 1;
   Object.assign(app, { session, state: null, board: null, offline: null, openedRun: null });
   $("job").hidden = true;
-  if (session.mode !== "setup") location.hash = "#status";
+  if (session.mode !== "setup" && targetHash) location.hash = targetHash;
   connection.reset();
   draw();
   settingsScreen.load();
@@ -247,6 +248,14 @@ function sessionChanged(session) {
 // --- 시작 ---
 
 statusScreen.listen(act);
+boardsScreen.listen({
+  onSelect: session => sessionChanged(session, "#board"),  // 카드를 누르면 기존 보드 환경 상세 화면을 재활용한다
+  onSession: session => {
+    const changed = session.mode !== app.session?.mode || session.address !== app.session?.address;
+    if (changed) sessionChanged(session, session.mode === "setup" ? "" : "#boards");
+    else { app.session = session; header.draw(app); settingsScreen.load(); }
+  },
+});
 boardScreen.listen({ onMode: changeMode, onRecheck: refreshBoard });
 runScreen.listen({ onAgain: openRun, onAsk: () => askScreen.open(app.openedRun), onDelete: deleteOpenedRun });
 askScreen.listen();
@@ -259,6 +268,7 @@ updateBanner.listen(() => { if (!app.busy) refresh(); });  // 배포할 버전�
 addEventListener("hashchange", () => {
   if (!app.busy) $("job").hidden = true;  // 끝난 일의 결과를 다른 화면까지 끌고 가지 않는다
   showScreen();
+  if (location.hash === "#boards") boardsScreen.refresh();
   openRun();
   scrollTo(0, 0);
 });
@@ -273,8 +283,10 @@ document.addEventListener("visibilitychange", () => {
 app.connection = api.stayConnected();  // 들고 있지 않으면 브라우저가 치울 수 있고, 그러면 web.py가 꺼진다
 api.loadSession().then(session => {
   app.session = session;
+  if (!location.hash && session.mode === "board" && (session.board_count ?? 0) >= 2) location.hash = "#boards";
   follow();  // 새로 고쳐도 진행 중인 작업을 이어서 보여 준다
   refreshBoard();
+  if (location.hash === "#boards") boardsScreen.refresh();
 }, () => follow());
 (async function poll() {
   for (;;) {

@@ -48,6 +48,22 @@ class Ops:
         self._report = None  # 마지막으로 읽은 보드 환경. AI에게 넘길 글에 쓴다
         self._analyzed = {}  # 끝난 실행은 다시 받아 분석하지 않는다
 
+    def read_brief(self):
+        """보드 현황 카드 한 장의 상태. 상세 화면과 같은 explain_state로 판정해 기준이 어긋나지 않는다."""
+        raw = self.board.call("brief", timeout=10)
+        judged = explain_state(raw)
+        return {
+            "address": self.board.name,
+            "current": describe(raw["current"]) if raw.get("current") else None,
+            "running": bool(raw.get("running")),
+            "jetson": raw.get("jetson"),
+            "level": judged["level"],
+            "summary": judged["title"],
+            "reachable": True,
+            "detail": judged["detail"],
+            "demo": self.board.demo,
+        }
+
     def read_state(self):
         """화면 한 장에 필요한 것을 모두 모은다."""
         status = self.board.call("status", timeout=30)

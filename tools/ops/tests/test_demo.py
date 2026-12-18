@@ -98,6 +98,16 @@ class DemoTest(unittest.TestCase):
         self.assertEqual(crashed.read_state()["title"], "메모리가 부족해 강제로 꺼졌습니다")
         self.assertEqual(crashed.delete_run(crash_runs[1]["run"])["ok"], True)
 
+    def test_demo_overview_has_two_boards_and_switches(self):
+        import session
+        self.open("ok")  # ssh 차단과 빠른 WORK_SECONDS 설정 재활용
+        current = session.Session.for_demo("ok")
+        cards = current.overview()
+        self.assertEqual([(card["address"], card["level"], card["summary"]) for card in cards],
+                         [("demo-ok", "ok", "정상으로 돌고 있습니다"), ("demo-crash", "bad", "메모리가 부족해 강제로 꺼졌습니다")])
+        current.use_demo(address="demo-crash")
+        self.assertEqual(current.current()[1].read_state()["title"], "메모리가 부족해 강제로 꺼졌습니다")
+
 
 if __name__ == "__main__":
     unittest.main()
