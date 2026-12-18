@@ -399,6 +399,24 @@ dialog input, textarea {
   padding: 2px 10px;
   font-weight: 500;
 }
+.board-card-add {
+  min-height: 132px;
+  padding: 20px 18px;
+  border-style: dashed;
+  background: transparent;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 4px;
+  font-weight: 400;
+}
+.board-card-plus {
+  font-size: 28px;
+  line-height: 1;
+  font-weight: 400;
+  color: var(--dim);
+}
+.board-card-add:hover .board-card-plus { color: var(--accent); }
 .buttons {
   display: flex;
   justify-content: end;

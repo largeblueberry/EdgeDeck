@@ -8,14 +8,15 @@ let callbacks = {}, loading = false;
 export function listen({ onSelect, onSession }) {
   callbacks = { onSelect, onSession };
   $("boards-recheck").addEventListener("click", refresh);
-  $("board-add-open").addEventListener("click", () => {
-    $("board-add-result").textContent = "";
-    $("board-add-label").value = "";
-    $("board-add-address").value = "";
-    $("board-add-dialog").showModal();
-  });
   $("board-add-cancel").addEventListener("click", () => $("board-add-dialog").close());
   $("board-add-form").addEventListener("submit", submitAdd);
+}
+
+function openAddDialog() {
+  $("board-add-result").textContent = "";
+  $("board-add-label").value = "";
+  $("board-add-address").value = "";
+  $("board-add-dialog").showModal();
 }
 
 export async function refresh() {
@@ -36,13 +37,27 @@ export async function refresh() {
 
 function draw(mode, boards) {
   const demo = mode === "demo";
-  $("board-add-open").disabled = demo;
-  $("board-add-open").title = demo ? "예시 화면에서는 보드를 추가할 수 없습니다." : "";
   const reachable = boards.filter(item => item.reachable).length;
-  $("boards-about").textContent = !boards.length ? "등록된 보드가 없습니다. 보드를 추가해 주세요."
+  $("boards-about").textContent = !boards.length ? "등록된 보드가 없습니다. 오른쪽 카드로 보드를 추가해 주세요."
     : demo ? `예시 보드 ${boards.length}대입니다. 카드를 누르면 보드 상세 화면을 봅니다.`
     : `등록된 보드 ${boards.length}대 중 ${reachable}대 연결됨. 카드를 누르면 상세 화면으로 이동합니다.`;
-  $("board-grid").replaceChildren(...boards.map(boardCard));
+  const cards = boards.map(boardCard);
+  if (!demo) cards.push(addCard());
+  $("board-grid").replaceChildren(...cards);
+}
+
+function addCard() {
+  const card = document.createElement("button");
+  card.type = "button";
+  card.className = "panel board-card board-card-add";
+  const plus = document.createElement("span");
+  plus.className = "board-card-plus";
+  plus.textContent = "+";
+  const label = document.createElement("strong");
+  label.textContent = "보드 추가";
+  card.append(plus, label, line("새 보드 연결하기", "small dim"));
+  card.addEventListener("click", openAddDialog);
+  return card;
 }
 
 function boardCard(board) {

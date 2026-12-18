@@ -56,7 +56,7 @@ function showScreen() {
     for (const id of SCREENS) $(id).hidden = true;
     return;
   }
-  const wanted = location.hash.slice(1).split("/")[0], current = SCREENS.includes(wanted) ? wanted : "status";
+  const wanted = location.hash.slice(1).split("/")[0], current = SCREENS.includes(wanted) ? wanted : "boards";
   const blocked = (Boolean(app.offline) || !app.state) && !["boards", "help", "settings"].includes(current);  // 보드가 안 될 때도 전체 보드, 도움말, 설정은 열 수 있어야 한다
   $("trouble").hidden = !blocked;
   for (const id of SCREENS) $(id).hidden = blocked || id !== current;
@@ -283,7 +283,7 @@ document.addEventListener("visibilitychange", () => {
 app.connection = api.stayConnected();  // 들고 있지 않으면 브라우저가 치울 수 있고, 그러면 web.py가 꺼진다
 api.loadSession().then(session => {
   app.session = session;
-  if (!location.hash && session.mode === "board" && (session.board_count ?? 0) >= 2) location.hash = "#boards";
+  if (!location.hash && session.mode !== "setup") location.hash = "#boards";
   follow();  // 새로 고쳐도 진행 중인 작업을 이어서 보여 준다
   refreshBoard();
   if (location.hash === "#boards") boardsScreen.refresh();

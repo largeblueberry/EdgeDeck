@@ -426,12 +426,12 @@ def read_facts(file, boot_now):
     return facts
 
 
-def read_runs(limit=SHOW_RUNS):
+def read_runs():
     """최근 실행을 새것부터 돌려준다. 지금 도는 실행은 저장해 둔 것을 쓰지 않도록 따로 다룬다."""
     boot_now, running = BOOT_ID.read_text().split("-")[0], is_running()
     files = sorted(LOGS.glob("*/*.jsonl"), key=lambda file: file.stat().st_mtime, reverse=True)
     runs = []
-    for index, file in enumerate(files[:limit]):
+    for index, file in enumerate(files[:SHOW_RUNS]):
         facts = collect_facts(file, boot_now) if running and index == 0 else read_facts(file, boot_now)
         if facts:
             facts["same_boot"] = facts["boot"] == boot_now
@@ -441,14 +441,14 @@ def read_runs(limit=SHOW_RUNS):
 
 
 def brief():
-    """보드 현황 카드 한 장에 필요한 최소 상태. status와 같은 모양으로 최근 실행 1개와 배포 기록 몇 줄만 담는다."""
+    """보드 현황 카드 한 장에 필요한 상태. 끝난 실행은 저장된 facts.json을 읽어 가볍고, 상세와 판정이 완전히 같다."""
     state, running = service_state(), is_running()
     since = int(state.get("ActiveEnterTimestampMonotonic") or 0) / 1e6
     history = read_history()
     return {"current": current_version(), "running": running,
             "running_seconds": round(time.monotonic() - since, 1) if running else None,
             "jetson": Path("/etc/nv_tegra_release").exists(),
-            "runs": read_runs(limit=1),
+            "runs": read_runs(),
             "history": [{key: value for key, value in entry.items() if key != "versions"} for entry in history[-10:]]}
 
 

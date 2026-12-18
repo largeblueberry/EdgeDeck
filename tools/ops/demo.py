@@ -138,7 +138,7 @@ class DemoBoard(Board):
         return {"current": self.current, "running": self.running,
                 "running_seconds": time.time() - self.runs[-1]["started"] if self.running else None,
                 "jetson": True,
-                "runs": [self._facts(self.runs[-1])] if self.runs else [],
+                "runs": [self._facts(run) for run in self.runs[:-11:-1]],
                 "history": [dict(entry) for entry in self.history[-10:]]}
 
     def _status(self):
