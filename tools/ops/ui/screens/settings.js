@@ -1,7 +1,7 @@
 // 설정: 이 앱의 버전과 새 버전, 보드 주소와 터미널. 보드에 연결되지 않아도 열린다.
-import { findUpdate, loadSettings, openTerminal } from "../api.js";
+import { changeAddress, findUpdate, loadSettings, openTerminal, serverStarted } from "../api.js";
 import { $, pair, updateTitle } from "../parts.js";
-import { show as showUpdate } from "./update.js";
+import { show as showUpdate, waitForRestart } from "./update.js";
 
 let readApp, settings = null;
 
@@ -9,6 +9,7 @@ export function listen(getApp) {
   readApp = getApp;
   $("update-check").addEventListener("click", checkUpdate);
   $("terminal").addEventListener("click", startTerminal);
+  $("address-form").addEventListener("submit", saveAddress);
   addEventListener("hashchange", draw);
   load();
 }
@@ -29,11 +30,29 @@ function draw() {
     pair("버전", app ? `${app.number} (${app.commit})` : "모름"),
     pair("받는 곳", !app ? "모름" : app.branch === "main" ? "main (나눠 주는 버전)" : `${app.branch} 브랜치 (개발용, 자동 업데이트 안 함)`),
   );
-  $("board-facts").replaceChildren(pair("주소", settings?.address || "모름"));
   const demo = readApp().state?.demo;
+  $("board-facts").replaceChildren(pair("주소", demo ? "예시 보드 (연결 안 함)" : settings?.address || "모름"));
+  if (!$("address").value && !demo) $("address").value = settings?.address || "";
   $("terminal").disabled = !settings || demo;
   $("terminal-about").textContent = demo ? "예시 화면에서는 열 수 없습니다."
     : `${settings?.terminal ?? "터미널"} 창에서 보드에 접속합니다. 창을 닫아도 보드 프로그램에는 영향이 없습니다.`;
+}
+
+async function saveAddress(event) {
+  event.preventDefault();
+  const address = $("address").value.trim();
+  $("address-save").disabled = true;
+  $("address-result").className = "small";
+  $("address-result").textContent = "저장하고 다시 켜는 중입니다.";
+  try {
+    const before = await serverStarted();
+    await changeAddress(address);
+    if (!(await waitForRestart(before))) $("address-result").textContent = "저장했습니다. 이 창을 닫고 Jetson Ops를 다시 열어 주세요.";
+  } catch (error) {
+    $("address-result").className = "small bad";
+    $("address-result").textContent = error.message || "바꾸지 못했습니다.";
+    $("address-save").disabled = false;
+  }
 }
 
 async function checkUpdate() {

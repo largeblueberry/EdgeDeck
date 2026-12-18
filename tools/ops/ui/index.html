@@ -120,6 +120,11 @@
       <div class="panel">
         <h2>보드</h2>
         <dl id="board-facts" class="facts"></dl>
+        <form id="address-form" class="choice">
+          <div><label for="address"><strong>보드 주소 바꾸기</strong></label><p class="small dim">계정@주소. 예: jetson@192.168.0.10</p>
+            <input id="address" autocomplete="off" spellcheck="false"><p id="address-result" class="small" role="status"></p></div>
+          <button id="address-save">바꾸기</button>
+        </form>
         <div class="choice"><div><p><strong>터미널</strong></p><p id="terminal-about" class="small dim" role="status"></p></div><button id="terminal">터미널 열기</button></div>
       </div>
     </div>

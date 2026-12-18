@@ -35,6 +35,20 @@ export function show(found) {
   $("update-start").hidden = Boolean(found.blocked);
 }
 
+/** 앱이 다시 켜질 때까지 기다렸다가 화면을 새로 연다. 그동안 "꺼졌습니다"라고 알리지 않는다. 다시 켜졌으면 true. */
+export async function waitForRestart(before) {
+  restarting = true;
+  for (let i = 0; i < 60; i++) {  // 하던 배포가 있으면 예전 프로그램이 그것을 마치고 꺼진다
+    const now = await serverStarted();
+    if (now && now !== before) {
+      location.reload();
+      return true;
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
+  return false;
+}
+
 async function start() {
   $("update-start").disabled = true;
   restarting = true;
@@ -43,11 +57,7 @@ async function start() {
     const before = await serverStarted();
     await startUpdate();
     $("update-title").textContent = "다시 켜는 중입니다";
-    for (let i = 0; i < 60; i++) {  // 하던 배포가 있으면 예전 프로그램이 그것을 마치고 꺼진다
-      const now = await serverStarted();
-      if (now && now !== before) return location.reload();
-      await new Promise(resolve => setTimeout(resolve, 1000));
-    }
+    if (await waitForRestart(before)) return;
     $("update-title").textContent = "받았습니다. 이 창을 닫고 Jetson Ops를 다시 열어 주세요.";
   } catch (error) {
     restarting = false;

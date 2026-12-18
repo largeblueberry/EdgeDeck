@@ -17,7 +17,7 @@ from pathlib import Path
 
 import repo
 from ops import (NO_WINDOW, REPO, BoardError, Unreachable, act, ask_in_terminal, change_mode, open_board_terminal, prepare_question, read_board,
-                 read_log, read_run, read_state, summarize, terminal_name)
+                 read_log, read_run, read_state, save_address, summarize, terminal_name)
 
 UI = Path(__file__).with_name("ui")
 ICON = Path(__file__).with_name("jetson-ops.ico")
@@ -166,6 +166,8 @@ def make_handler(address, port, job, pages, restart):
                 return self.reply(202, {"error": ""})
             if self.path == "/api/update":
                 return self.update()
+            if self.path == "/api/address":
+                return self.change_address()
             if self.path == "/api/terminal":
                 try:
                     open_board_terminal(address)
@@ -196,6 +198,17 @@ def make_handler(address, port, job, pages, restart):
                 return self.reply(409, {"error": "보드 작업이 끝난 뒤에 업데이트할 수 있습니다."})
             try:
                 repo.update()
+            except BoardError as error:
+                return self.reply(400, {"error": str(error)})
+            self.reply(202, {"error": ""})
+            restart()
+
+        def change_address(self):
+            """주소를 잘못 적었을 때 앱 안에서 고칠 수 있어야 한다. 저장하고 다시 켜서 새 주소로 연다."""
+            if job.read()["running"]:
+                return self.reply(409, {"error": "보드 작업이 끝난 뒤에 바꿀 수 있습니다."})
+            try:
+                save_address(self.read_body("address")[0].strip())
             except BoardError as error:
                 return self.reply(400, {"error": str(error)})
             self.reply(202, {"error": ""})
