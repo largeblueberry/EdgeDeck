@@ -142,6 +142,20 @@ class SessionTest(unittest.TestCase):
         job = self.request("/api/job")[1]
         self.assertEqual((job["ok"], job["message"]), (None, ""))
 
+    def test_delete_run_endpoint(self):
+        self.assertEqual(self.request("/api/delete-run", {"run": "20261218-100000-aaaa"})[0], 409, "첫 화면에서는 지울 보드가 없다")
+        self.request("/api/session", {"mode": "board", "address": "me@192.168.0.11"})
+        _, current_ops = self.session.current()
+        current_ops.board.call.return_value = {"ok": True, "deleted": "20261218-100000-aaaa"}
+        self.assertEqual(self.request("/api/delete-run", {"run": "20261218-100000-aaaa"}, header=False)[0], 403,
+                         "다른 웹사이트는 지울 수 없다")
+        self.assertEqual(self.request("/api/delete-run", {"run": "../bad"})[0], 400)
+        status, body = self.request("/api/delete-run", {"run": "20261218-100000-aaaa"})
+        self.assertEqual((status, body), (200, {"ok": True, "deleted": "20261218-100000-aaaa"}))
+        args, kwargs = current_ops.board.call.call_args
+        self.assertEqual((args[0], args[1], kwargs["timeout"]), ("delete-run", "20261218-100000-aaaa", 30))
+        self.assertTrue(args[2], "지운 사람(또는 노트북 이름)이 함께 넘어간다")
+
 
 class BundledPythonTest(unittest.TestCase):
     """설치 파일의 Python은 실행한 파일의 폴더를 모듈 경로에 넣지 않는다(python314._pth). -I가 같은 조건을 만든다.

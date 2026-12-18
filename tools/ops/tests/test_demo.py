@@ -75,6 +75,29 @@ class DemoTest(unittest.TestCase):
         self.assertIn(run, first._runs)
         self.assertNotIn(run, second._runs)
 
+    def test_delete_older_run_and_protect_latest_run(self):
+        """돌고 있는 실행뿐 아니라 멈춘 보드의 가장 최근 실행(메모리 부족 근거)도 지울 수 없다."""
+        running = self.open("ok")
+        runs = running.read_state()["runs"]
+        live_id, older_id = runs[0]["run"], runs[1]["run"]
+        self.assertTrue(runs[0]["latest"])
+        self.assertFalse(runs[1]["latest"])
+        with self.assertRaises(ops.BoardError):
+            running.delete_run(live_id)
+        self.assertEqual(running.delete_run(older_id), {"ok": True, "deleted": older_id})
+        self.assertEqual(len(self.board.deletions), 1)
+        remaining = [item["run"] for item in running.read_state()["runs"]]
+        self.assertNotIn(older_id, remaining)
+        self.assertIn(live_id, remaining)
+
+        crashed = self.open("crash")
+        crash_runs = crashed.read_state()["runs"]
+        with self.assertRaises(ops.BoardError) as caught:
+            crashed.delete_run(crash_runs[0]["run"])
+        self.assertIn("가장 최근", str(caught.exception))
+        self.assertEqual(crashed.read_state()["title"], "메모리가 부족해 강제로 꺼졌습니다")
+        self.assertEqual(crashed.delete_run(crash_runs[1]["run"])["ok"], True)
+
 
 if __name__ == "__main__":
     unittest.main()

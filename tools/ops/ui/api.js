@@ -21,6 +21,7 @@ const post = (path, body) => call(path, { method: "POST", headers: { "X-Ops": "1
 
 export const loadState = () => call("/api/state");
 export const loadRun = run => call("/api/run/" + run);
+export const deleteRun = run => post("/api/delete-run", { run });
 export const loadBoard = () => call("/api/board");
 export const loadHelp = () => call("/api/help");
 export const findUpdate = () => call("/api/update");

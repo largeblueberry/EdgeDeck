@@ -3,31 +3,61 @@ import { logAddress } from "../api.js";
 import { clock, endingChart, speedChart } from "../chart.js";
 import { $, commitText, line, pair, when } from "../parts.js";
 
-let shown = null;  // 저장할 보고서의 파일 이름에 쓴다
+let shown = null;  // 저장할 보고서의 파일 이름과 삭제 가능 여부에 쓴다
+let loaded = false;  // 분석이 끝난 화면인지. 실패 화면에서 삭제가 실패해도 저장 버튼을 열지 않게 한다
 
-export function listen({ onAgain, onAsk }) {
+const cannotDeleteReason = run => !run ? ""
+  : run.live ? "지금 돌고 있는 실행 기록은 지울 수 없습니다."
+  : run.latest ? "가장 최근 실행 기록은 현재 멈춤 상태의 근거라 지울 수 없습니다."
+  : "";
+
+export function listen({ onAgain, onAsk, onDelete }) {
   $("run-ask").addEventListener("click", onAsk);
   $("run-again").addEventListener("click", onAgain);
+  $("run-delete").addEventListener("click", onDelete);
   $("run-save").addEventListener("click", save);
 }
 
-export function drawLoading() {
-  shown = null;
-  $("run-save").disabled = $("run-ask").disabled = $("run-again").disabled = true;
+export function drawLoading(run = null) {
+  shown = run;
+  loaded = false;
+  $("run-delete").textContent = "기록 삭제";
+  $("run-delete").title = "";
+  $("run-save").disabled = $("run-ask").disabled = $("run-again").disabled = $("run-delete").disabled = true;
   $("run-report").replaceChildren(heading("기록을 받아 분석하는 중입니다"));
   $("run-raw").replaceChildren();
 }
 
 export function drawFailure(message) {
+  loaded = false;
+  const blocked = cannotDeleteReason(shown);
   $("run-again").hidden = $("run-again").disabled = false;
+  $("run-delete").disabled = !shown || Boolean(blocked);
+  $("run-delete").title = blocked;
   $("run-report").replaceChildren(heading("분석하지 못했습니다", "bad"), line(message));
+}
+
+export function drawDeleting(deleting) {
+  const blocked = cannotDeleteReason(shown);
+  $("run-delete").textContent = deleting ? "지우는 중…" : "기록 삭제";
+  $("run-delete").disabled = deleting || !shown || Boolean(blocked);
+  if (deleting) $("run-save").disabled = $("run-ask").disabled = $("run-again").disabled = true;
+  else {
+    $("run-again").disabled = false;
+    $("run-save").disabled = $("run-ask").disabled = !loaded;
+  }
 }
 
 /** run은 실행 목록의 한 줄, report는 전체를 분석한 결과. 추론 전에 끝난 실행은 report가 없다. */
 export function draw(run, report) {
   shown = run;
+  loaded = true;
+  const blocked = cannotDeleteReason(run);
   $("run-again").hidden = !run.live;  // 끝난 실행은 다시 분석해도 같다
   $("run-again").disabled = false;
+  $("run-delete").textContent = "기록 삭제";
+  $("run-delete").disabled = Boolean(blocked);
+  $("run-delete").title = blocked;
   $("run-save").disabled = $("run-ask").disabled = false;
   const about = `${run.about ? commitText(run.about) : "버전 모름"}, ${when(run.started_ts)}에 시작`;
   const parts = report?.ending ? broken(run, report, about) : report

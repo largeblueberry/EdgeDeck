@@ -207,6 +207,8 @@ def make_handler(session, port, job, pages, restart):
                 return self.update()
             if self.path == "/api/session":
                 return self.change_session()
+            if self.path == "/api/delete-run":
+                return self.delete_run()
             action = self.path.removeprefix("/api/do/")
             try:
                 ops = board_ops()
@@ -262,6 +264,20 @@ def make_handler(session, port, job, pages, restart):
                 return self.reply(400, {"error": str(error)})
             self.reply(202, {"error": ""})
             restart()
+
+        def delete_run(self):
+            if job.read()["running"]:
+                return self.reply(409, {"error": "보드 작업이 끝난 뒤에 할 수 있습니다."})
+            try:
+                run_id = self.read_body("run")[0]
+                result = board_ops().delete_run(run_id)
+            except NoBoard as error:
+                return self.reply(409, {"error": str(error), "setup": True})
+            except Unreachable as error:
+                return self.reply(503, {"error": str(error)})
+            except BoardError as error:
+                return self.reply(400, {"error": str(error)})
+            self.reply(200, result)
 
         def read_body(self, *names, optional=()):
             """받은 JSON에서 글자 값만 차례로 꺼낸다. optional에 든 이름은 없으면 빈 글자."""

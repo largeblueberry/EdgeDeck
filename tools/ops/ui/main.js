@@ -150,12 +150,33 @@ async function openRun() {
     return;
   }
   app.openedRun = id;
-  runScreen.drawLoading();
+  runScreen.drawLoading(run);
   try {
     const { report } = await api.loadRun(id);
     if (app.openedRun === id && version === sessionVersion) runScreen.draw(run, report);  // 그사이 다른 실행이나 보드를 열었으면 버린다
   } catch (error) {
     if (app.openedRun === id && version === sessionVersion) runScreen.drawFailure(error.message);
+  }
+}
+
+async function deleteOpenedRun() {
+  const id = app.openedRun;
+  const run = id && app.state?.runs.find(item => item.run === id);
+  if (!run || run.live || run.latest) return;
+  const label = run.about ? commitText(run.about) : run.run;
+  if (!confirm(`${label}\n\n이 실행 기록을 보드에서 지울까요? 지운 기록은 되돌릴 수 없습니다.\n지운 사람 이름(Git 이름 또는 PC 이름)이 보드에 남습니다.`)) return;
+  const version = sessionVersion;
+  runScreen.drawDeleting(true);
+  try {
+    await api.deleteRun(id);
+    if (version !== sessionVersion) return;
+    app.openedRun = null;
+    location.hash = "#runs";
+    await refresh();
+  } catch (error) {
+    if (version !== sessionVersion) return;
+    runScreen.drawDeleting(false);
+    drawJob({ running: false, ok: false, message: error.message || "기록을 지우지 못했습니다." });
   }
 }
 
@@ -227,7 +248,7 @@ function sessionChanged(session) {
 
 statusScreen.listen(act);
 boardScreen.listen({ onMode: changeMode, onRecheck: refreshBoard });
-runScreen.listen({ onAgain: openRun, onAsk: () => askScreen.open(app.openedRun) });
+runScreen.listen({ onAgain: openRun, onAsk: () => askScreen.open(app.openedRun), onDelete: deleteOpenedRun });
 askScreen.listen();
 measureScreen.listen(() => api.openLab().catch(refresh));
 header.listen(sessionChanged);
