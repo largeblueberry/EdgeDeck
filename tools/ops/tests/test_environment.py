@@ -113,13 +113,21 @@ class OtherBoardTest(unittest.TestCase):
 class DeployCommandTest(unittest.TestCase):
     def test_versions_survive_the_trip_to_the_board(self):
         versions = {"OpenCV": "4.8.0 (CPU만 사용)", "ROS 2": None, "이상한 값": "'; $(x) \""}
-        sent = shlex.join(["-", "deploy", "a" * 10, json.dumps(versions)])  # ops.py가 만드는 명령
+        app = {"number": "0.1.0", "commit": "b" * 40}
+        self.send(["-", "deploy", "a" * 10, json.dumps(versions), json.dumps(app)]).assert_called_once_with("deploy", "a" * 10, versions=versions, app=app)
+
+    def test_older_app_without_version_still_deploys(self):
+        """앱 버전을 보내기 전의 노트북도 배포된다. 보드 기록에 앱 버전만 빠진다."""
+        self.send(["-", "deploy", "a" * 10, "{}"]).assert_called_once_with("deploy", "a" * 10, versions={}, app=None)
+
+    def send(self, arguments):
+        sent = shlex.join(arguments)  # ops.py가 만드는 명령
         fake = type("Fcntl", (), {"LOCK_EX": 0, "LOCK_NB": 0, "flock": lambda *_: None})
         with tempfile.TemporaryDirectory() as folder, patch.dict(sys.modules, fcntl=fake), patch.object(sys, "argv", shlex.split(sent)), \
                 patch.object(board_side, "ROOT", Path(folder)), patch.object(board_side, "RELEASES", Path(folder) / "releases"), \
                 patch.object(board_side, "activate", return_value={}) as activate, contextlib.redirect_stdout(io.StringIO()):
             board_side.main()
-        activate.assert_called_once_with("deploy", "a" * 10, versions=versions)
+        return activate
 
 
 class ChangesTest(unittest.TestCase):

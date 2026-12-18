@@ -2,29 +2,31 @@
 
 Jetson 보드에 프로그램을 배포하고, 잘 도는지 보고, 문제가 생기면 되돌리는 Windows용 도구입니다. 라즈베리파이 같은 Linux 보드에도 쓸 수 있습니다. 보드마다 한 번 준비하면 그다음부터는 아이콘만 누르면 됩니다.
 
-## 보드 없이 먼저 보기
+## 설치
 
-Git과 Python만 있으면 예시 데이터로 화면을 볼 수 있습니다. 저장소를 받은 폴더에서 실행하세요. 버튼도 눌러 볼 수 있고, 실제 보드에는 접속하지 않습니다.
+Git과 Python을 따로 설치하지 않아도 됩니다. 설치 파일 하나에 함께 들어 있습니다.
+
+1. [Releases](https://github.com/largeblueberry/JetsonNavPrep/releases)에서 `JetsonOps-Setup-버전.exe`를 받아 여세요
+2. **Windows의 PC 보호** 창이 뜨면 **추가 정보**를 누른 뒤 **실행**을 누르세요. 서명하지 않은 파일이라 뜹니다
+3. 설치가 끝나면 Jetson Ops가 열립니다. 처음에는 둘 중 하나를 고르세요
+   - **예시로 둘러보기**: 보드 없이 지어낸 값으로 화면을 봅니다. 다음에 켜면 다시 묻습니다
+   - **내 보드 연결하기**: `계정@주소`를 적습니다. 그 전에 아래 "보드 준비"를 마쳐야 접속됩니다
+
+관리자 권한 없이 사용자 폴더(`%LOCALAPPDATA%\Programs\Jetson Ops`)에 깔립니다. 지우려면 Windows 설정의 **앱**에서 Jetson Ops를 제거하세요. 저장한 보드 주소까지 모두 지워지고, 보드에 등록한 SSH 키(사용자 폴더의 `.ssh`)만 남습니다.
+
+새 버전은 앱이 알려 줍니다. **업데이트**를 누르면 됩니다. 지금 버전은 **설정**에 있습니다.
+
+## 보드 준비 (보드마다 처음 한 번)
+
+다음 버전에서 버튼으로 바뀝니다. 지금은 PowerShell에서 합니다. `계정@주소`는 자기 보드의 것으로 바꾸세요.
+
+설치 파일로 깔았다면 PowerShell에서 먼저 앱 폴더로 가세요. 아래 명령은 Windows에 들어 있는 `ssh`만 씁니다.
 
 ```powershell
-python tools\ops\demo.py            # 잘 돌고 있는 보드
-python tools\ops\demo.py crash      # 메모리가 부족해 꺼진 보드
-python tools\ops\demo.py offline    # 연결이 끊겼다 돌아오는 보드
+cd "$env:LOCALAPPDATA\Programs\Jetson Ops\app"
 ```
 
-창을 닫으면 끝납니다. 수치는 모두 지어낸 것입니다.
-
-## 준비 (처음 한 번)
-
-1. 노트북에 [Git](https://git-scm.com/downloads/win)과 [Python](https://www.python.org/downloads/windows/)을 설치하세요. Python은 설치 첫 화면에서 **Add python.exe to PATH**를 켜세요
-2. 저장소를 받으세요. 이후 명령은 모두 이 폴더의 PowerShell에서 실행하세요
-
-   ```powershell
-   git clone https://github.com/largeblueberry/JetsonNavPrep.git
-   cd JetsonNavPrep
-   ```
-
-3. 노트북을 보드에 등록하세요. `계정@주소`는 자기 보드의 것으로 바꾸세요
+1. 노트북을 보드에 등록하세요. `계정@주소`는 자기 보드의 것으로 바꾸세요
 
    ```powershell
    if (-not (Test-Path "$env:USERPROFILE\.ssh\id_ed25519")) { ssh-keygen -t ed25519 }
@@ -34,8 +36,8 @@ python tools\ops\demo.py offline    # 연결이 끊겼다 돌아오는 보드
 
    - 키를 만들 때 묻는 것에는 Enter만 누르세요. 암호를 넣으면 이 도구가 접속하지 못합니다
    - 처음 접속하면 묻는 말에 `yes`, 그다음 보드 비밀번호를 넣으세요. 마지막 줄이 비밀번호 없이 보드 이름을 보여 주면 성공입니다
-4. 보드가 접속을 끊어도 프로그램을 계속 돌리게 하고 시스템 로그를 남기게 하세요: [06의 9](../../docs/06_JETSON_SETUP.md)
-5. 보드에서 쓸 추론 엔진을 만드세요. 몇 분 걸리고 그동안 화면에 아무것도 나오지 않습니다. 엔진은 만든 보드에서만 쓸 수 있습니다
+2. 보드가 접속을 끊어도 프로그램을 계속 돌리게 하고 시스템 로그를 남기게 하세요: [06의 9](../../docs/06_JETSON_SETUP.md)
+3. 보드에서 쓸 추론 엔진을 만드세요. 몇 분 걸리고 그동안 화면에 아무것도 나오지 않습니다. 엔진은 만든 보드에서만 쓸 수 있습니다
 
    ```powershell
    ssh 계정@주소 "mkdir -p ~/bench/models ~/robot/shared/models && wget -O ~/bench/models/yolo26n.onnx https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.onnx"
@@ -44,11 +46,18 @@ python tools\ops\demo.py offline    # 연결이 끊겼다 돌아오는 보드
    ```
 
    건너뛰면 배포가 "추론 엔진: 없음"으로 막히지만, 보드 환경 화면은 볼 수 있습니다
-6. 아이콘을 만들고 여세요. 처음에 묻는 보드 주소는 `계정@주소`로 적으세요
+## 저장소로 쓰기 (개발하는 사람)
 
-   ```powershell
-   powershell -ExecutionPolicy Bypass -File tools\ops\install.ps1
-   ```
+Git과 Python이 있으면 저장소에서 바로 켤 수 있습니다. 고친 코드를 보드에서 시험할 때 씁니다.
+
+```powershell
+git clone https://github.com/largeblueberry/JetsonNavPrep.git
+cd JetsonNavPrep
+python tools\ops\demo.py            # 보드 없이 예시 화면. crash, offline도 있습니다
+powershell -ExecutionPolicy Bypass -File tools\ops\install.ps1   # 바탕 화면 아이콘
+```
+
+Python은 설치 첫 화면에서 **Add python.exe to PATH**를 켜세요. 설치 파일을 만드는 법은 [tools/installer](../installer/README.md)에 있습니다.
 
 ## 해 볼 것
 

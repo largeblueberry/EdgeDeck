@@ -14,6 +14,7 @@
   <strong id="board-name">Jetson Ops</strong>
   <dl id="facts"></dl>
   <span id="badge" class="dim">확인 중</span>
+  <button id="first-screen" hidden>첫 화면으로</button>
   <button id="theme"></button>
 </header>
 <nav aria-label="화면">
@@ -23,6 +24,7 @@
     <li><a href="#runs">실행 기록</a></li>
     <li><a href="#measure">성능 측정</a></li>
     <li><a href="#help">도움말과 의견</a></li>
+    <li><a href="#settings">설정</a></li>
   </ul>
 </nav>
 <main>
@@ -105,6 +107,26 @@
         <p id="opinion-result" role="status"></p>
         <div class="buttons"><button id="opinion-github">GitHub에 올리기</button><button id="opinion-copy" class="main">의견 복사</button></div>
         <p class="small dim">복사한 글은 이 앱을 알려 준 사람에게 메신저로 보내면 됩니다. GitHub에 올리려면 계정이 필요하고, 누구나 볼 수 있습니다.</p>
+      </div>
+    </div>
+  </section>
+  <section id="settings" hidden>
+    <div class="head"><h1>설정</h1></div>
+    <div class="columns">
+      <div class="panel">
+        <h2>이 앱</h2>
+        <dl id="app-facts" class="facts"></dl>
+        <div class="choice"><div><p><strong>새 버전</strong></p><p id="update-check-about" class="small dim" role="status">확인하지 않았습니다.</p></div><button id="update-check">확인</button></div>
+      </div>
+      <div class="panel">
+        <h2>보드</h2>
+        <dl id="board-facts" class="facts"></dl>
+        <form id="address-form" class="choice">
+          <div><label for="address"><strong>보드 주소 바꾸기</strong></label><p class="small dim">계정@주소. 예: jetson@192.168.0.10</p>
+            <input id="address" autocomplete="off" spellcheck="false"><p id="address-result" class="small" role="status"></p></div>
+          <button id="address-save">바꾸기</button>
+        </form>
+        <div class="choice"><div><p><strong>터미널</strong></p><p id="terminal-about" class="small dim" role="status"></p></div><button id="terminal">터미널 열기</button></div>
       </div>
     </div>
   </section>

@@ -1,7 +1,7 @@
 // 상태를 한곳에 들고, 바뀌면 화면들을 다시 그린다. 파일별 역할은 README.md에 있다.
 import * as api from "./api.js";
 import * as connection from "./connection.js";
-import { $, commitText } from "./parts.js";
+import { $, appLabel, commitText } from "./parts.js";
 import * as askScreen from "./screens/ask.js";
 import * as boardScreen from "./screens/board.js";
 import * as header from "./screens/header.js";
@@ -10,9 +10,10 @@ import * as measureScreen from "./screens/measure.js";
 import * as runScreen from "./screens/run.js";
 import * as runsScreen from "./screens/runs.js";
 import * as statusScreen from "./screens/status.js";
+import * as settingsScreen from "./screens/settings.js";
 import * as updateBanner from "./screens/update.js";
 
-const SCREENS = ["status", "board", "runs", "run", "measure", "help"];  // run은 "#run/실행번호"로 열고 메뉴에는 없다
+const SCREENS = ["status", "board", "runs", "run", "measure", "help", "settings"];  // run은 "#run/실행번호"로 열고 메뉴에는 없다
 const app = {
   state: null,    // 프로그램이 어떤가. 자주 읽는다
   board: null,    // 무엇이 깔려 있나. 약 1.5초 걸려서 필요할 때만 읽는다
@@ -43,7 +44,7 @@ function draw() {
 /** 주소의 # 뒤가 지금 화면이다. 창 제목은 바꾸지 않는다. web.py가 제목으로 열린 창을 찾는다. */
 function showScreen() {
   const wanted = location.hash.slice(1).split("/")[0], current = SCREENS.includes(wanted) ? wanted : "status";
-  const blocked = (Boolean(app.offline) || !app.state) && current !== "help";  // 보드가 안 될 때 도움말이 가장 필요하다
+  const blocked = (Boolean(app.offline) || !app.state) && !["help", "settings"].includes(current);  // 보드가 안 될 때 도움말과 앱 버전이 가장 필요하다
   $("trouble").hidden = !blocked;
   for (const id of SCREENS) $(id).hidden = blocked || id !== current;
   for (const link of document.querySelectorAll("nav a")) {
@@ -151,10 +152,16 @@ async function start(request) {
   await follow();
 }
 
+function olderAppQuestion({ app: mine, newer_app: newer }) {
+  return `이 보드는 더 새 앱(${appLabel(newer, mine)})으로 배포된 적이 있습니다. 내 앱은 ${appLabel(mine, newer)}입니다.\n`
+    + "오래된 앱으로 배포하면 새 앱에서 고친 배포 과정이 빠질 수 있습니다. 먼저 설정에서 업데이트하는 것이 좋습니다.\n\n그래도 배포할까요?";
+}
+
 function act(action) {
   const question = {
     rollback: () => `${commitText(app.state.rollback_to)}\n\n이 버전으로 되돌릴까요?`,
     stop: () => "보드에서 도는 프로그램을 멈출까요?",
+    deploy: app.state.newer_app && (() => olderAppQuestion(app.state)),  // 묻기만 한다. 막는 것은 robot/program.json의 min_app뿐이다
   }[action];
   const seen = app.state.latest?.commit;  // 지금 화면에 보이는 것만 배포한다
   if (!question || confirm(question())) start(() => api.startAction(action, seen)).then(() => { if (action === "deploy") refreshBoard(); });  // 비교할 기준이 바뀐다
@@ -172,7 +179,9 @@ boardScreen.listen({ onMode: changeMode, onRecheck: refreshBoard });
 runScreen.listen({ onAgain: openRun, onAsk: () => askScreen.open(app.openedRun) });
 askScreen.listen();
 measureScreen.listen(() => api.openLab().catch(refresh));
+header.listen();
 helpScreen.listen(() => app);
+settingsScreen.listen(() => app);
 updateBanner.listen(() => { if (!app.busy) refresh(); });  // 배포할 버전도 새로 받은 main으로
 addEventListener("hashchange", () => {
   if (!app.busy) $("job").hidden = true;  // 끝난 일의 결과를 다른 화면까지 끌고 가지 않는다

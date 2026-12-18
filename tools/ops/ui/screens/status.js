@@ -1,5 +1,5 @@
 // 상태: 지금 잘 도나. 멈추기, 배포, 되돌리기.
-import { $, commitText, line, sign } from "../parts.js";
+import { $, appLabel, commitText, line, sign } from "../parts.js";
 
 export function listen(onAction) {
   for (const id of ["deploy", "rollback"]) $(id).addEventListener("click", () => onAction(id));
@@ -21,7 +21,8 @@ export function draw(state, busy) {
   $("power").textContent = running ? "멈추기" : "시작";
   $("power").dataset.action = running ? "stop" : "start";
   $("power").disabled = busy || !current;
-  $("deploy-about").textContent = deployText(latest, changes);
+  $("deploy-about").textContent = deployText(latest, changes)
+    + (state.newer_app ? `\n이 보드는 더 새 앱(${appLabel(state.newer_app, state.app)})으로 배포된 적이 있습니다. 설정에서 업데이트하세요.` : "");
   $("deploy").disabled = busy || blocked || same;
   $("deploy").className = blocked || same ? "" : "main";
   $("rollback-about").textContent = rollbackText(back);

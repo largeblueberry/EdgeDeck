@@ -48,5 +48,63 @@ class OpenPagesTest(unittest.TestCase):
             self.assertFalse(self.pages.all_closed())
 
 
+
+class AddressTest(unittest.TestCase):
+    """주소를 잘못 적었을 때 앱 안에서 고칠 수 있어야 한다. 실제 주소 파일은 건드리지 않는다."""
+
+    def setUp(self):
+        import threading
+        from unittest.mock import patch
+        self.saved, self.restarted = [], []
+        patcher = patch.object(web, "save_address", self.fake_save)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.server = web.Server(("127.0.0.1", 0), None)
+        port = self.server.server_port
+        self.server.RequestHandlerClass = web.make_handler("old@192.168.0.1", port, web.Job(), web.OpenPages(), lambda: self.restarted.append(1))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.url = f"http://127.0.0.1:{port}/api/address"
+
+    def fake_save(self, address):
+        from board import BoardError
+        if address.startswith("-") or "@" not in address:
+            raise BoardError("주소는 '계정@주소' 형식으로 적어 주세요.")
+        self.saved.append(address)
+
+    def post(self, body, header=True):
+        import json
+        import urllib.error
+        import urllib.request
+        request = urllib.request.Request(self.url, json.dumps(body).encode(), {"X-Ops": "1"} if header else {}, method="POST")
+        try:
+            return urllib.request.urlopen(request).status
+        except urllib.error.HTTPError as error:
+            return error.code
+
+    def test_new_address_is_saved_and_the_app_restarts(self):
+        self.assertEqual(self.post({"address": " me@192.168.0.11 "}), 202)
+        self.assertEqual(self.saved, ["me@192.168.0.11"])
+        import time
+        for _ in range(50):  # 답을 보낸 뒤에 다시 켠다. 화면이 답을 받기 전에 꺼지면 안 되기 때문이다
+            if self.restarted:
+                break
+            time.sleep(0.02)
+        self.assertEqual(self.restarted, [1])
+
+    def test_back_to_first_screen(self):
+        import os
+        self.url = self.url.replace("/api/address", "/api/first-screen")
+        self.addCleanup(os.environ.pop, web.FIRST_SCREEN, None)
+        self.assertEqual(self.post({}), 202)
+        self.assertEqual(os.environ.get(web.FIRST_SCREEN), "1", "다시 켜지는 프로그램이 이어받는다")
+
+    def test_wrong_address_is_refused_without_restart(self):
+        self.assertEqual(self.post({"address": "-oProxyCommand=x"}), 400)
+        self.assertEqual(self.post({"address": "me@192.168.0.11"}, header=False), 403, "다른 웹사이트는 바꿀 수 없다")
+        self.assertEqual((self.saved, self.restarted), ([], []))
+
+
 if __name__ == "__main__":
     unittest.main()

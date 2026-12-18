@@ -210,6 +210,13 @@ class DemoBoard:
         return {name: getattr(self, name) for name in ("on_board", "read_log", "change_power_mode", "ssh")}
 
 
+def pretend(scene="ok"):
+    """이 프로그램 안의 보드 통신을 가짜로 바꾼다. 처음 켤 때의 "예시로 둘러보기"도 이것을 쓴다."""
+    vars(ops).update(DemoBoard(scene).replacements())
+    web.read_state = lambda address: {**ops.read_state(address), "demo": True}
+    web.open_board_terminal = lambda address: None  # 예시 보드에는 접속할 곳이 없다
+
+
 def main():
     parser = argparse.ArgumentParser(description="보드 없이 예시 데이터로 화면을 본다")
     parser.add_argument("scene", nargs="?", choices=SCENES, default="ok")
@@ -218,8 +225,7 @@ def main():
     for stream in (sys.stdout, sys.stderr):
         stream.reconfigure(encoding="utf-8", errors="replace")
     try:
-        vars(ops).update(DemoBoard(args.scene).replacements())
-        web.read_state = lambda address: {**ops.read_state(address), "demo": True}
+        pretend(args.scene)
         print("예시 화면을 엽니다. 실제 보드에는 접속하지 않습니다. 창을 닫으면 끝납니다.", flush=True)
         web.serve("demo", args.port)
         return 0
