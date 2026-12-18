@@ -20,15 +20,17 @@
 
 정한 이유는 [기록](docs/TROUBLESHOOTING.md)에 있습니다.
 
-### 배포 화면 쓰는 법
+### 설치하고 쓰기 (Windows)
 
-처음 설치한다면 [준비부터 첫 배포까지](tools/ops/README.md)를 먼저 보세요.
+Git과 Python을 따로 깔지 않아도 됩니다. 아래 링크를 누르면 최신 설치 파일이 바로 내려받아집니다.
 
-1. 처음 한 번만 실행하세요: `powershell -ExecutionPolicy Bypass -File tools\ops\install.ps1`. 바탕 화면과 시작 메뉴에 **Jetson Ops** 아이콘이 생깁니다
-2. 아이콘을 누르면 앱 창이 열립니다. 처음에는 보드 주소를 묻습니다. 왼쪽 메뉴는 상태(배포와 되돌리기), 보드 환경(설치된 버전), 실행 기록(왜 멈췄나, 도는 동안 무슨 일이 있었나, 보고서 저장, AI에게 물어보기), 성능 측정입니다
-3. 창을 닫으면 노트북 쪽 프로그램도 꺼집니다. 하던 배포는 마치고 꺼지고, 보드에 배포한 프로그램은 계속 돕니다
+- **[Jetson Ops 설치 파일 다운로드 (Windows)](https://github.com/largeblueberry/JetsonNavPrep/releases/latest/download/JetsonOps-Setup.exe)** ([변경 내역·버전별 파일 보기](https://github.com/largeblueberry/JetsonNavPrep/releases/latest))
+  - 서명하지 않은 파일이라 실행할 때 **Windows의 PC 보호** 창이 뜹니다. **추가 정보 → 실행**을 눌러 진행하세요.
+- 처음 설치하고 보드를 연결하는 순서: [준비부터 첫 배포까지](tools/ops/README.md)
+- 설치가 끝나면 바탕 화면의 **Jetson Ops** 아이콘을 누르세요. 보드 현황에서 보드를 고르면 상태(배포와 되돌리기), 보드 환경(설치된 버전), 실행 기록(왜 멈췄나, 도는 동안 무슨 일이 있었나, 보고서 저장, AI에게 물어보기), 성능 측정 화면을 쓸 수 있습니다.
+- 창을 닫으면 노트북 쪽 프로그램도 꺼집니다. 하던 배포는 마치고 꺼지고, 보드에 배포한 프로그램은 계속 돕니다.
 
-배포 버튼은 GitHub의 `main`을 보드로 보냅니다. 화면 없이 쓰려면 `python tools/ops/ops.py deploy`, `rollback`, `status`, `start`, `stop`을 실행하세요.
+배포 버튼은 GitHub의 `main`을 보드로 보냅니다. 저장소에서 바로 개발하거나 화면 없이 쓰려면 [저장소로 쓰기](tools/ops/README.md#저장소로-쓰기-개발하는-사람) 또는 `python tools/ops/ops.py deploy`, `rollback`, `status`, `start`, `stop`을 실행하세요.
 
 ## 2026-12-14 결정
 

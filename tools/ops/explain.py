@@ -69,7 +69,7 @@ def explain_run(run, history):
 
     if run["last_event"] == "stop":
         if action:
-            title = {"stop": "사람이 멈췄습니다", "start": "다시 시작하려고 멈췄습니다", "deploy": "새 버전을 배포하려고 멈췄습니다",
+            title = {"stop": "정상 종료되었습니다", "start": "다시 시작하려고 멈췄습니다", "deploy": "새 버전을 배포하려고 멈췄습니다",
                      "rollback": "이전 버전으로 되돌리려고 멈췄습니다", "mode": "전원 모드를 바꾸려고 멈췄습니다"}[action["action"]]
             return result("idle", title, "정상적으로 끝났습니다.", evidence=[f"이 앱의 기록: {ACTION_NAMES[action['action']]} {action['commit'][:7]}"])
         if not run["same_boot"] and run["boot_ended_cleanly"]:

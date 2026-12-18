@@ -108,7 +108,7 @@ class WhyItEndedTest(unittest.TestCase):
         stopped = {"last_event": "stop", "reason": "SIGTERM"}
         ended = run(**stopped)["last_ts"]
         started, stop = entry("mode", A, A, ts=ended - 0.5), entry("stop", A, A, ts=ended + 0.02)
-        self.assertIn("사람이", self.why(started, stop, **stopped)["title"])
+        self.assertEqual(self.why(started, stop, **stopped)["title"], "정상 종료되었습니다")
         self.assertIn("다시 시작", self.why(started, entry("start", A, A, ts=ended + 5), entry("stop", A, A, ts=ended + 20), **stopped)["title"])
 
     def test_unrecorded_cause_is_said_to_be_unrecorded(self):
