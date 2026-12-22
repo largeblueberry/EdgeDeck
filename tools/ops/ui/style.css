@@ -233,6 +233,11 @@ main {
 .command code { font: 14px/1.5 Consolas, monospace; padding: 5px 10px; border-radius: 6px; background: var(--rail); border: 1px solid var(--line); user-select: all; }
 .command button { min-height: 32px; min-width: 0; padding: 3px 12px; }
 
+/* 커밋 한 줄: 메시지는 넘치면 자르고 번호는 늘 보인다 */
+.commit { display: flex; gap: 8px; min-width: 0; }
+.commit span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.commit span:last-child { flex: none; }
+.log .title { font-weight: 600; }
 .log li {
   display: grid;
   grid-template-columns: 88px minmax(0, 1fr);
@@ -411,6 +416,20 @@ dialog input, textarea {
 .board-grid > .board-card { margin-top: 0; }
 #trouble-connection { margin-top: 20px; }
 .board-card-buttons { display: flex; gap: 6px; }
+.board-menu { position: relative; }
+.board-menu summary {
+  list-style: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 100%;
+  min-height: 30px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  cursor: pointer;
+}
+.board-menu summary:hover { border-color: var(--accent); }
+.board-menu button { position: absolute; right: 0; top: calc(100% + 4px); z-index: 1; white-space: nowrap; box-shadow: 0 4px 12px rgb(0 0 0 / .18); }
 #camera-photos img { display: block; max-width: 100%; margin-top: 12px; }
 .board-card-remove {
   min-height: 28px;

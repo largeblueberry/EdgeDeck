@@ -41,6 +41,17 @@ export function pair(name, value, className = "") {
 
 export const commitText = about => `${about.commit.slice(0, 7)} ${about.subject}`;
 
+/** 목록에서 쓰는 한 줄. 넘치면 …로 자르고, 전체 메시지는 마우스를 올리거나 자세히 열면 보인다. */
+export function commitLine(about) {
+  const p = document.createElement("p"), subject = document.createElement("span"), id = document.createElement("span");
+  p.className = "commit small dim";
+  p.title = commitText(about);
+  subject.textContent = about.subject.replace(/^(feat|fix|docs|chore|refactor|test|style|perf|build|ci|revert)(\([^)]*\))?!?:\s*/i, "");
+  id.textContent = about.commit.slice(0, 7);
+  p.append(subject, id);
+  return p;
+}
+
 export const when = ts => new Date(ts * 1000).toLocaleString("ko-KR",
   { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
 

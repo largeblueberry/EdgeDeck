@@ -1,7 +1,7 @@
 // 보드 현황: 등록된 보드들의 가벼운 연결·실행 상태를 카드 그리드로 보여 준다.
 // 카드를 누르면 그 보드를 선택하고 기존의 상세 화면(보드 환경)을 그대로 연다.
 import { addBoard, changeSession, loadBoards, removeBoard, setConnected } from "../api.js";
-import { $, commitText, line } from "../parts.js";
+import { $, commitLine, line } from "../parts.js";
 
 let callbacks = {}, loading = false;
 
@@ -10,7 +10,22 @@ export function listen({ onSelect, onSession }) {
   $("boards-recheck").addEventListener("click", refresh);
   $("board-add-cancel").addEventListener("click", () => $("board-add-dialog").close());
   $("board-add-form").addEventListener("submit", submitAdd);
+  document.addEventListener("click", event => closeMenus(event.target.closest?.(".board-menu")));  // 바깥을 누르면 메뉴를 닫는다
+  document.addEventListener("keydown", event => {
+    if (event.key !== "Escape") return;
+    const open = document.querySelector(".board-menu[open]");
+    closeMenus();
+    open?.querySelector("summary").focus();
+  });
 }
+
+function closeMenus(except) {
+  for (const menu of document.querySelectorAll(".board-menu[open]")) if (menu !== except) menu.open = false;
+}
+
+/** 카드에는 한 줄만 적는다. 노트북이 등록되지 않은 것처럼 할 일이 다른 이유는 그대로 둔다. 자세한 안내는 카드를 누르면 나온다. */
+const shortReason = detail => !detail || detail.startsWith("보드에 연결할 수 없습니다")
+  ? "보드가 응답하지 않습니다. 전원과 네트워크를 확인하세요." : detail.split("\n")[0];
 
 function openAddDialog() {
   $("board-add-result").textContent = "";
@@ -84,11 +99,10 @@ function boardCard(board) {
   body.append(top);
   if (board.label && !board.demo) body.append(line(board.address, "small dim"));
   const info = board.paused ? "다시 연결을 누르기 전까지 접속하지 않습니다."
-    : !board.reachable ? (board.detail || "연결할 수 없습니다.").split("\n")[0]
-    : board.level === "bad" ? board.summary
-    : board.current ? commitText(board.current)
+    : !board.reachable ? shortReason(board.detail)
     : board.summary;
-  body.append(line(info, "small " + (!board.paused && (!board.reachable || board.level === "bad") ? "bad" : "dim")));
+  const healthy = !board.paused && board.reachable && board.level !== "bad";
+  body.append(healthy && board.current ? commitLine(board.current) : line(info, "small " + (!board.paused && (!board.reachable || board.level === "bad") ? "bad" : "dim")));
   body.addEventListener("click", () => select(board, body));
   card.append(body);
 
@@ -99,11 +113,16 @@ function boardCard(board) {
   tag.textContent = board.active ? "현재 선택됨" : "눌러서 상세 보기";
   foot.append(tag);
   if (!board.demo) {
-    const del = document.createElement("button");
+    const menu = document.createElement("details"), more = document.createElement("summary"), del = document.createElement("button");
+    menu.className = "board-menu";
+    more.textContent = "⋯";
+    more.title = "더 보기";
+    more.setAttribute("aria-label", `${board.label || board.address} 더 보기`);
     del.type = "button";
-    del.className = "small board-card-remove";
-    del.textContent = "빼기";
+    del.className = "small bad";
+    del.textContent = "목록에서 삭제";
     del.addEventListener("click", () => remove(board, del));
+    menu.append(more, del);
     const toggle = document.createElement("button");
     toggle.type = "button";
     toggle.className = "small board-card-remove";
@@ -111,7 +130,7 @@ function boardCard(board) {
     toggle.addEventListener("click", () => connect(board, toggle));
     const buttons = document.createElement("div");
     buttons.className = "board-card-buttons";
-    buttons.append(toggle, del);
+    buttons.append(toggle, menu);
     foot.append(buttons);
   }
   card.append(foot);
@@ -145,14 +164,14 @@ async function connect(board, button) {
 
 async function remove(board, button) {
   const name = board.label ? `${board.label} (${board.address})` : board.address;
-  if (!confirm(`${name}\n\n이 보드를 목록에서 뺄까요? 보드 안의 프로그램과 기록은 지워지지 않습니다.`)) return;
+  if (!confirm(`${name}\n\n이 보드를 목록에서 삭제할까요?\n이 앱의 목록에서만 지웁니다. 보드의 프로그램과 기록은 그대로입니다.\n잠시 접속만 멈추려면 취소하고 연결 해제를 누르세요.`)) return;
   button.disabled = true;
   try {
     const session = await removeBoard(board.address);
     if (board.active) callbacks.onSession(session);
     await refresh();
   } catch (error) {
-    $("boards-about").textContent = error.message || "보드를 빼지 못했습니다.";
+    $("boards-about").textContent = error.message || "목록에서 삭제하지 못했습니다.";
     button.disabled = false;
   }
 }
