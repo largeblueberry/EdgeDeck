@@ -18,8 +18,10 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path[:0] = [str(HERE), str(HERE.parent / "ops")]
 
+import clipboard  # noqa: E402
 import measure  # noqa: E402
 import share  # noqa: E402
+import summary  # noqa: E402
 
 # 이름: (목표 FPS, CPU 코어, 설명). FPS 0은 쉬지 않고 돌린다는 뜻
 JETSON_PRESETS = {
@@ -155,7 +157,9 @@ class App(tk.Tk):
         bottom.pack(fill="both", expand=True)
         actions = ttk.Frame(bottom)
         actions.pack(side="bottom", fill="x", pady=(8, 0))
-        ttk.Button(actions, text="고른 결과로 보고서 만들기", command=self._share, style="Main.TButton").pack(side="left")
+        ttk.Button(actions, text="요약 복사", command=lambda: self._copy(summary.as_text), style="Main.TButton").pack(side="left")
+        ttk.Button(actions, text="Markdown 복사", command=lambda: self._copy(summary.as_markdown)).pack(side="left", padx=8)
+        ttk.Button(actions, text="HTML 보고서", command=self._share).pack(side="left")
         ttk.Label(actions, text="보드 주소와 계정은 들어가지 않습니다", style="Dim.TLabel").pack(side="left", padx=12)
         self.table = ttk.Treeview(bottom, columns=[key for key, _, _ in TABLE], show="headings", selectmode="extended")
         for key, label, width in TABLE:
@@ -378,10 +382,26 @@ class App(tk.Tk):
         for name, item in self.results.items():
             self.table.insert("", "end", iid=name, values=[item[key] for key, _, _ in TABLE])
 
-    def _share(self):
+    def _chosen(self):
         chosen = [self.results[name] for name in self.table.selection()]
         if not chosen:
             messagebox.showinfo("공유", "표에서 결과를 먼저 골라 주세요.", parent=self)
+        return chosen
+
+    def _copy(self, write):
+        chosen = self._chosen()
+        if not chosen:
+            return
+        try:
+            clipboard.copy(write(chosen))
+        except OSError as error:
+            return messagebox.showerror("복사", f"복사하지 못했습니다.\n{error}", parent=self)
+        self.message.configure(text=f"{len(chosen)}건을 복사했습니다. 붙여 넣으면 됩니다"
+                               + ("\n측정 중. 보드에 접속하지 마세요" if self.measuring else ""))
+
+    def _share(self):
+        chosen = self._chosen()
+        if not chosen:
             return
         self.message.configure(text="브라우저에서 제목과 설명을 적고 '만들기'를 누르세요.")
 

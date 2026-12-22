@@ -16,6 +16,7 @@ import bench
 import bench_cpu
 import measure
 import share
+import summary
 from errors import BoardError
 
 PI = {"measured_at": "2026-12-22T15:00:00+09:00", "model": "yolo26n", "precision": "fp32", "seconds": 30, "target_fps": None, "cpu_load_cores": 0,
@@ -92,6 +93,68 @@ class SummaryTest(unittest.TestCase):
         busy = {**PI, "measured": {**PI["measured"], "cpu_pct_idle": 40, "slowed_by": ["발열"]}}
         self.assertEqual(measure.summarize(busy)["condition"], "최대 속도 (다른 일 40%)")
         self.assertEqual(measure.summarize(busy)["slowed"], "발열")
+
+
+JETSON = {"measured_at": "2026-12-17T11:04:15+09:00", "model": "yolo26n", "precision": "fp16", "seconds": 60, "target_fps": 30, "cpu_load_cores": 4,
+          "board": {"전원 모드": "25W"},
+          "measured": {"mean_ms": 16.04, "p99_ms": 16.32, "max_ms": 23.32, "throughput_fps": 30.0, "input": "1x3x640x640", "skipped_frames": 0,
+                       "gpu_mhz_mean": 306, "power_w_mean": 7.1, "temp_c_start": 48.0, "temp_c_max": 52.0, "overcurrent_events": None}}
+
+
+def read(data, *means):
+    rows = [measure.fill({"from_s": 30 * index, "mean_ms": mean}) for index, mean in enumerate(means)]
+    return {"timeline": rows, **measure.summarize(data)}
+
+
+class SummaryTextTest(unittest.TestCase):
+    def setUp(self):
+        busy = {**PI, "measured": {**PI["measured"], "cpu_pct_idle": 18, "slowed_by": ["발열"]}}
+        self.results = [read(busy, 105.0), read(JETSON, 16.0, 16.1, 99.0)]  # 마지막 99는 60초 뒤에 남은 짧은 구간
+
+    def test_text(self):
+        self.assertEqual(summary.as_text(self.results), """추론 속도 측정 2건
+
+1. Raspberry Pi 4 / yolo26n FP32 320x320
+- 조건: 최대 속도, 30초 (2026-12-22 15:00)
+- 지연: 평균 105.20 ms, p99 130.00 ms, 최대 150.10 ms
+- 처리: 9.5 FPS
+- 보드: CPU 1800 MHz, 온도 55 → 71 °C, 속도 제한 발열
+- 재기 전: 다른 프로그램이 CPU 18% 사용
+
+2. Jetson / yolo26n FP16 640x640
+- 조건: 30 FPS + CPU 4코어, 1분, 25W (2026-12-17 11:04)
+- 지연: 평균 16.04 ms, p99 16.32 ms, 최대 23.32 ms
+- 처리: 30 FPS, 놓침 0장
+- 보드: GPU 306 MHz, 전력 7.1 W, 온도 48 → 52 °C, 속도 제한 안 잼
+- 흐름: 처음 30초 16.00 ms → 마지막 30초 16.10 ms
+""")
+
+    def test_markdown_has_every_fact_and_even_rows(self):
+        lines = summary.as_markdown(self.results).splitlines()[2:]
+        self.assertEqual({line.count("|") for line in lines}, {4})
+        self.assertIn("| 전력 | - | 7.1 W |", lines)
+        self.assertIn("| 속도 제한 | 발열 | 안 잼 |", lines)
+        self.assertIn("| 평균 / p99 / 최대 | 105.20 / 130.00 / 150.10 ms | 16.04 / 16.32 / 23.32 ms |", lines)
+        names = {name for result in self.results for name, _ in summary.facts(result)} - set(summary.DELAY) | {"평균 / p99 / 최대"}
+        self.assertEqual(names, {line.split(" | ")[0][2:] for line in lines[2:]})
+
+    def test_rows_nobody_has_are_left_out(self):
+        page = summary.as_markdown([read(PI, 105.0)])
+        for name in ("전력", "놓침", "흐름", "재기 전"):
+            self.assertNotIn(name, page)
+        self.assertIn("| 속도 제한 | 없음 |", page)
+
+    def test_name_with_a_bar_does_not_break_the_table(self):
+        self.assertIn("a\\|b FP32", summary.as_markdown([read({**PI, "model": "a|b"})]))
+
+    def test_missing_delay_has_no_unit(self):
+        old = {**JETSON, "measured": {**JETSON["measured"], "max_ms": None}}
+        self.assertIn("| 평균 / p99 / 최대 | 16.04 ms / 16.32 ms / 안 잼 |", summary.as_markdown([read(old)]))
+        self.assertNotIn("안 잼 ms", summary.as_text([read(old)]))
+
+    def test_every_team_result_can_be_copied(self):
+        results = measure.load_results()
+        self.assertTrue(summary.as_text(results) and summary.as_markdown(results))
 
 
 class BenchTest(unittest.TestCase):

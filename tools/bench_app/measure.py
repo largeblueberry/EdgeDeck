@@ -161,18 +161,22 @@ def summarize(data):
     fps, cpu, before = data.get("target_fps"), data.get("cpu_load_cores") or 0, measured.get("cpu_pct_idle") or 0
     size = "x".join((measured.get("input") or "").split("x")[-2:])  # 1x3x320x320에서 그림 크기만. 이름이 같아도 크기가 다르면 다른 모델이다
     cpu_only = "cpu_mhz_mean" in measured
+    setting = (f"{fps:g} FPS" if fps else "최대 속도") + (f" + CPU {cpu}코어" if cpu else "")
+    seconds = data["seconds"]
     return {
         "date": data["measured_at"][:16].replace("T", " "),
         "board": short_name(board.get("모델")) if cpu_only else "Jetson",
         "mode": board.get("전원 모드") or "-",
-        "condition": (f"{fps:g} FPS" if fps else "최대 속도") + (f" + CPU {cpu}코어" if cpu else "")
-                     + (f" (다른 일 {before}%)" if before >= BUSY_BEFORE else ""),
+        "condition": setting + (f" (다른 일 {before}%)" if before >= BUSY_BEFORE else ""),
         "model": f"{data['model']} {data['precision'].upper()} {size}".strip(),
-        "seconds": f"{data['seconds']}초",
+        "seconds": f"{seconds}초",
         "mean": text("mean_ms"), "p99": text("p99_ms"), "max": text("max_ms"),
         "fps": text("throughput_fps", "{:.1f}" if cpu_only else "{:.0f}"), "skipped": text("skipped_frames", "{}"),
         "clock": text("cpu_mhz_mean" if cpu_only else "gpu_mhz_mean", "{}"), "power": text("power_w_mean", "{:.1f}"),
         "temp": f"{measured['temp_c_start']:.0f} → {measured['temp_c_max']:.0f}",
         "slowed": why_slowed(measured),
         "busy_before": before if before >= BUSY_BEFORE else 0,
+        # 아래는 붙여 넣을 글(summary.py)에 쓴다
+        "setting": setting, "paced": bool(fps), "chip": "CPU" if cpu_only else "GPU",
+        "seconds_number": seconds, "length": f"{seconds // 60}분" if seconds % 60 == 0 else f"{seconds}초",
     }
