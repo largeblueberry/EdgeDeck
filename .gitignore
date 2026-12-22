@@ -14,6 +14,8 @@ __pycache__/
 # 개인 계획과 주간 기록 (로컬에만)
 docs/TODO.md
 docs/WEEKLY_LOG.md
+docs/DIRECTION.md
+docs/study/
 
 # 설치 파일 만들기: 내려받은 것, 모은 것, 만든 것
 tools/installer/cache/

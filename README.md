@@ -61,7 +61,6 @@ Git과 Python을 따로 깔지 않아도 됩니다. 아래 링크를 누르면 �
 | [docs/FAQ.md](docs/FAQ.md) | 자주 묻는 것. 앱 화면에도 나옵니다 |
 | [docs/DECISIONS.md](docs/DECISIONS.md) | 결정 목록. 무엇을 정했고 이유가 어디에 있는지 |
 | [docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md) | 막힌 것, 선택지, 고른 이유 |
-| [docs/study/](docs/study/README.md) | 같이 만든 코드를 골라 직접 다시 짜 보는 학습 기록 |
 
 ## 라이선스
 
