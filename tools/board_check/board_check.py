@@ -146,23 +146,23 @@ def check_disk():
     return free_gb >= MIN_FREE_GB, f"{free_gb:.1f} GB 남음"
 
 
-# (이름, 함수, 실패했을 때 할 일)
+# (이름, 함수, 실패했을 때 할 일). 보드에서 실행할 명령은 "$ "로 시작하는 줄에 적는다. 화면이 복사 버튼을 붙인다
 JETSON_CHECKS = [
-    ("L4T 버전", check_l4t, f"팀 기준은 {EXPECTED_L4T}. SD 카드 이미지 버전을 확인"),
-    ("전원 모드", check_power_mode, f"팀 기준은 {EXPECTED_POWER_MODE}. 번호는 /etc/nvpmodel.conf에서 찾아 sudo nvpmodel -m 번호"),
-    ("TensorRT (Python)", check_tensorrt, "sudo apt install -y python3-libnvinfer. 버전이 어긋났으면 pip로 설치한 tensorrt를 지운다"),
-    ("TensorRT 버전", check_tensorrt_version, f"팀 기준은 {EXPECTED_TENSORRT}"),
-    ("OpenCV / numpy", check_vision_libs, "sudo apt install -y python3-opencv python3-numpy"),
-    ("trtexec", check_trtexec, "JetPack의 TensorRT 패키지를 확인"),
-    ("CUDA 라이브러리", check_cuda, "JetPack의 CUDA 패키지를 확인"),
-    ("jtop", check_jtop, "sudo jtop --install-service 실행 후 로그아웃했다가 다시 접속"),
+    ("L4T 버전", check_l4t, f"팀 기준은 {EXPECTED_L4T}입니다. SD 카드 이미지의 버전을 확인하세요."),
+    ("전원 모드", check_power_mode, f"팀 기준은 {EXPECTED_POWER_MODE}입니다. EdgeDeck의 보드 환경 화면에서 바꿀 수 있습니다."),
+    ("TensorRT (Python)", check_tensorrt, "버전이 어긋났으면 pip로 설치한 tensorrt를 먼저 지우세요. 없으면 아래 명령으로 설치하세요.\n$ sudo apt install -y python3-libnvinfer"),
+    ("TensorRT 버전", check_tensorrt_version, f"팀 기준은 {EXPECTED_TENSORRT}입니다."),
+    ("OpenCV / numpy", check_vision_libs, "아래 명령으로 설치하세요.\n$ sudo apt install -y python3-opencv python3-numpy"),
+    ("trtexec", check_trtexec, "JetPack의 TensorRT 패키지가 설치됐는지 확인하세요."),
+    ("CUDA 라이브러리", check_cuda, "JetPack의 CUDA 패키지가 설치됐는지 확인하세요."),
+    ("jtop", check_jtop, "아래 명령을 실행한 뒤 보드에서 로그아웃했다가 다시 접속하세요.\n$ sudo jtop --install-service"),
 ]
 COMMON_CHECKS = [
-    ("시각 동기화", check_time_sync, "인터넷 연결 확인 후 sudo timedatectl set-ntp true"),
-    ("저장 공간", check_disk, f"{MIN_FREE_GB} GB 이상 필요. sudo apt clean"),
+    ("시각 동기화", check_time_sync, "보드가 인터넷에 연결됐는지 확인한 뒤 아래 명령을 실행하세요.\n$ sudo timedatectl set-ntp true"),
+    ("저장 공간", check_disk, f"{MIN_FREE_GB} GB 이상 비어 있어야 합니다. 아래 명령은 받아 둔 설치 파일을 지웁니다.\n$ sudo apt clean"),
 ]
-PI_CHECKS = [("전원 전압", check_voltage, "5V 3A 어댑터와 굵은 케이블로 바꾼다. USB 장치가 많으면 전원이 따로 있는 허브를 쓴다"),
-             ("과열", check_heat, "방열판이나 팬을 달고 바람이 통하게 둔다")]
+PI_CHECKS = [("전원 전압", check_voltage, "5V 3A 어댑터와 굵은 케이블로 바꿔 보세요. USB 장치가 많으면 전원이 따로 있는 허브를 쓰세요."),
+             ("과열", check_heat, "방열판이나 팬을 달고 바람이 통하는 곳에 두세요.")]
 
 
 def is_jetson():
@@ -178,7 +178,14 @@ def select_checks():
 def read_memory():
     info = dict(re.findall(r"^(\w+):\s+(\d+) kB", Path("/proc/meminfo").read_text(), re.M))
     total, available = int(info["MemTotal"]), int(info["MemAvailable"])
-    return f"{(total - available) / 1024**2:.1f} / {total / 1024**2:.1f} GB 사용"
+    used, total = (total - available) / 1024**2, total / 1024**2
+    return {"value": f"{used:.1f} / {total:.1f} GB 사용", "used_gb": round(used, 2), "total_gb": round(total, 2)}
+
+
+def read_disk():
+    disk = shutil.disk_usage("/")
+    total, free = disk.total / 1024**3, disk.free / 1024**3
+    return {"value": f"{total - free:.0f} / {total:.0f} GB 사용", "used_gb": round(total - free, 2), "total_gb": round(total, 2)}
 
 
 def read_temperature():
@@ -191,7 +198,7 @@ def read_temperature():
     if not readings:
         return "읽지 못함"
     celsius, name = max(readings)
-    return f"{celsius:.1f} °C (가장 높은 센서: {name})"
+    return {"value": f"{celsius:.1f} °C (가장 높은 센서: {name})", "celsius": celsius}
 
 
 # --- 카메라: 늘 꽂아 두는 것이 아니므로 없어도 고장이 아니다 ---
@@ -255,12 +262,12 @@ def explain_photo(error):
     """(값, 할 일). 도구의 영어 오류를 고칠 곳으로 바꾼다."""
     low = error.lower()
     if "busy" in low or "in use" in low or "failed to acquire" in low:
-        return "다른 프로그램이 카메라를 쓰고 있음", "그 프로그램을 멈춘 뒤 다시 점검한다"
+        return "다른 프로그램이 카메라를 쓰고 있습니다", "그 프로그램을 멈춘 뒤 다시 점검하세요."
     if "timed out" in low or "timeout" in low or "no frame" in low:
-        return "카메라는 보이지만 영상이 오지 않음", "보드 전원을 끄고 케이블을 양쪽 끝까지 다시 꽂는다"
+        return "카메라는 보이지만 영상이 오지 않습니다", "보드 전원을 끄고 케이블을 양쪽 끝까지 다시 꽂으세요."
     if "no module named" in low:
-        return "OpenCV가 없어 찍어 보지 못함", "sudo apt install -y python3-opencv"
-    return "찍지 못함: " + (error.strip().splitlines() or ["이유를 알 수 없음"])[-1][-200:], "케이블을 확인하고 다시 점검한다"
+        return "OpenCV가 없어 찍어 보지 못했습니다", "아래 명령으로 설치하세요.\n$ sudo apt install -y python3-opencv"
+    return "찍지 못했습니다: " + (error.strip().splitlines() or ["이유를 알 수 없음"])[-1][-200:], "케이블을 확인하고 다시 점검하세요."
 
 
 def take_photo(camera):
@@ -285,32 +292,31 @@ def collect_camera():
 
     if shutil.which("vcgencmd"):  # 라즈베리파이
         tool = bool(shutil.which("rpicam-still"))
-        add("카메라 도구", tool, "있음" if tool else "없음", "" if tool else "sudo apt install -y rpicam-apps-lite")
+        add("카메라 도구", tool, "있음" if tool else "없음", "" if tool else "아래 명령으로 설치하세요.\n$ sudo apt install -y rpicam-apps-lite")
         config = next((file for file in PI_CONFIG if file.is_file()), None)
         ready = bool(config) and pi_camera_setting(config.read_text(errors="replace"))
         add("카메라 자동 인식 설정", ready, "켜짐" if ready else "꺼짐",
-            "" if ready else f"{config or PI_CONFIG[0]}에 camera_auto_detect=1을 적고 재부팅한다")
+            "" if ready else f"{config or PI_CONFIG[0]}에 camera_auto_detect=1을 적고 보드를 다시 켜세요.")
     try:
         cameras = find_cameras()
     except Exception as error:
-        add("카메라 연결", False, f"확인 실패: {error}", "잠시 뒤 다시 점검한다")
+        add("카메라 연결", False, f"확인 실패: {error}", "잠시 뒤 다시 점검하세요.")
         return {"cameras": [], "steps": steps}
     if not cameras:
-        add("카메라 연결", None, "연결된 카메라가 없습니다",
-            "쓰려면: 리본 케이블 카메라는 보드 전원을 끄고 꽂은 뒤 켠다. USB 카메라는 켜진 채로 꽂아도 된다")
+        add("카메라 연결", None, "꽂힌 카메라가 없습니다")
     for camera in cameras:
         add("카메라 연결", True, f"{camera['name']} ({'USB' if camera['kind'] == 'usb' else '리본 케이블'})")
         if camera["kind"] == "csi":
             add("사진 찍기", None, "Jetson의 리본 케이블 카메라는 아직 찍어 보지 못합니다")
             continue
         try:
-            add("사진 찍기", True, "찍힘. 아래 사진이 맞는지 보세요", photo=base64.b64encode(take_photo(camera)).decode())
+            add("사진 찍기", True, "찍혔습니다. 아래 사진을 확인하세요", photo=base64.b64encode(take_photo(camera)).decode())
         except (OSError, RuntimeError) as error:
             add("사진 찍기", False, *explain_photo(str(error)))
     return {"cameras": cameras, "steps": steps}
 
 
-INFOS = [("메모리", read_memory), ("온도", read_temperature), ("카메라", read_cameras)]
+INFOS = [("메모리", read_memory), ("온도", read_temperature), ("저장 공간", read_disk), ("카메라", read_cameras)]
 
 
 # --- 설치된 버전: 없으면 None. 컨테이너 안은 보지 않는다 ---
@@ -456,7 +462,7 @@ def collect():
             value = function()
         except Exception as error:
             value = f"확인 실패: {error}"
-        infos.append({"name": name, "value": value})
+        infos.append({"name": name, **(value if isinstance(value, dict) else {"value": value})})  # 숫자가 있으면 화면이 막대로 그린다
     try:
         versions = read_versions()
     except Exception:  # 버전을 못 읽어도 점검 결과는 돌려준다

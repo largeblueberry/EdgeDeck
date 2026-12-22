@@ -6,6 +6,11 @@
 REBUILD = "보드에서 엔진을 다시 만들어야 합니다. 방법은 tools/ops/README.md의 '엔진 다시 만들기'에 있습니다."
 
 
+def plain_fix(fix):
+    """할 일을 한 줄 문장으로. 화면은 "$ "로 시작하는 줄을 명령으로 그리지만, 진행 문구와 오류에는 표시가 없어야 한다."""
+    return fix.replace("\n$ ", " ").replace("\n", " ")
+
+
 def check_engine(engine, tensorrt):
     """TensorRT는 다른 버전으로 만든 엔진을 읽지 않는다. 세 번째 자리만 달라도 거절한 사례가 있다(docs/07_SOURCES.md의 S9).
 
@@ -28,20 +33,22 @@ def check_engine(engine, tensorrt):
 def check_needs(program, report):
     """프로그램이 필요하다고 적은 것 중 이 보드에 없거나 확인할 줄 모르는 것. Android 매니페스트의 uses-feature와 같다.
 
+    notice는 이 보드에서 사람이 고칠 수 있는 것이 아니라는 뜻이다. 화면은 "확인할 것"으로 세지 않는다.
+
     Jetson에서 TensorRT가 쓸 수 있는 상태인지는 board_check의 "TensorRT (Python)"이 본다. 여기서 또 말하지 않는다.
     """
-    check = {"name": "프로그램이 필요한 것", "ok": False}
+    check = {"name": "배포할 프로그램", "ok": False}
     if "tensorrt" in program["needs"] and not report["jetson"]:
-        return [{**check, "value": "TensorRT. 이 보드에는 없음 (Jetson에만 있음)", "blocks_deploy": True,
-                 "fix": "이 보드에서 돌 프로그램을 배포해야 합니다. 필요한 것은 robot/program.json에 적습니다."}]
+        return [{**check, "value": "Jetson용입니다. 이 보드에서는 돌지 않습니다", "blocks_deploy": True, "notice": True,
+                 "fix": "보드 상태 보기와 카메라 점검은 그대로 쓸 수 있습니다. 이 보드용 프로그램이 준비되면 배포할 수 있습니다."}]
     unknown = [name for name in program["needs"] if name != "tensorrt"]
     return [{**check, "value": f"{', '.join(unknown)}. 이 도구가 확인할 줄 모르는 이름", "blocks_deploy": False,
              "fix": "보드에 있는지 직접 확인하세요. 잘못 적었다면 robot/program.json을 고치세요."}] if unknown else []
 
 
 def check_linger(linger):
-    return {"name": "접속을 끊어도 계속 돌기", "ok": linger, "value": "켜짐" if linger else "꺼짐", "blocks_deploy": not linger,
-            "fix": "" if linger else 'sudo loginctl enable-linger "$USER"'}
+    return {"name": "연결이 끊겨도 계속 돌기", "ok": linger, "value": "켜짐" if linger else "꺼짐", "blocks_deploy": not linger,
+            "fix": "" if linger else '지금은 노트북과 연결이 끊기면 보드 프로그램도 꺼집니다. 설정의 터미널 열기로 접속해 아래 명령을 한 번만 실행하세요.\n$ sudo loginctl enable-linger "$USER"'}
 
 
 def find_changes(good, versions):

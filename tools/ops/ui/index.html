@@ -86,6 +86,15 @@
 
   <section id="board" hidden>
     <div class="head"><div><h1>보드 환경</h1><p id="board-about" class="dim" role="status"></p></div><button id="recheck">다시 확인</button></div>
+    <div id="board-body" class="stack" hidden>
+      <div class="panel">
+        <h2 id="checks-title"></h2>
+        <ul id="checks" class="checks"></ul>
+        <details id="checks-more"><summary id="checks-fine-title" class="small dim"></summary><ul id="checks-fine" class="checks"></ul></details>
+      </div>
+      <div class="panel" id="changes-panel" hidden><h2 id="changes-title"></h2><dl id="changes" class="facts"></dl><p id="changes-about" class="small dim"></p></div>
+      <div class="panel" id="now-panel"><h2>지금 상태</h2><div id="now"></div></div>
+    </div>
     <div class="panel choice" id="mode-panel">
       <div>
         <h2>전원 모드</h2>
@@ -95,14 +104,18 @@
       <div id="modes" role="group" aria-label="전원 모드"></div>
     </div>
     <div class="panel" id="camera-panel">
-      <div class="head"><div><h2>카메라</h2><p id="camera-about" class="small dim" role="status"></p></div><button id="camera-check">카메라 점검</button></div>
+      <div class="choice"><div><h2>카메라</h2><p id="camera-about" class="dim" role="status"></p></div><button id="camera-check">카메라 점검</button></div>
+      <dl id="camera-guide" class="facts" hidden>
+        <div><dt>리본 케이블 카메라</dt><dd>보드 전원을 <strong>끄고</strong> 꽂은 뒤 켜세요.</dd></div>
+        <div><dt>USB 카메라</dt><dd>보드가 켜져 있을 때 꽂아도 됩니다.</dd></div>
+      </dl>
       <ul id="camera-steps" class="checks" hidden></ul>
       <div id="camera-photos"></div>
+      <details id="camera-more" hidden><summary class="small dim">점검한 내용</summary><ul id="camera-rest" class="checks"></ul></details>
     </div>
-    <div id="board-body" hidden>
-      <div class="panel" id="changes-panel"><h2 id="changes-title"></h2><dl id="changes" class="facts"></dl><p id="changes-about" class="small dim"></p></div>
+    <div id="board-more" class="stack" hidden>
       <div class="columns versions" id="versions"></div>
-      <div class="panel"><h2 id="checks-title"></h2><ul id="checks" class="checks"></ul></div>
+      <div class="small dim"><p id="missing"></p><p id="unchanged"></p><p>보드에 직접 설치된 것만 봅니다. 컨테이너 안은 보지 않습니다.</p></div>
     </div>
   </section>
 

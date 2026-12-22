@@ -24,9 +24,9 @@ from analyze import analyze
 from board_side import parse_lines
 from boards import Board, SshBoard, terminal_name  # noqa: F401  terminal_name은 web이 쓴다
 from ending import describe_ending
-from environment import changes_text, check_engine, check_linger, check_needs, find_changes
+from environment import changes_text, check_engine, check_linger, check_needs, find_changes, plain_fix
 from errors import BoardError, Unreachable  # noqa: F401  화면과 명령줄이 여기서 가져간다
-from explain import explain_reason, explain_run, explain_state
+from explain import explain_now, explain_reason, explain_run, explain_state
 from repo import REPO, app_version, changes, describe, fetch, git, is_newer_app, is_trial, latest, pack, read_about, read_program, trial, version_tuple
 from store import load_address, save_address
 
@@ -109,6 +109,7 @@ class Ops:
         if report["jetson"] and ready["engine"]:
             report["checks"].append(check_engine(ready["engine"], tensorrt))
         report["checks"].append(check_linger(ready["linger"]))
+        report["now"] = explain_now(report["infos"], report["checks"], report["jetson"])
         self._report = {**report, "measuring": ready["measuring"], "releases": ready["releases"], "apps": ready.get("apps", []),
                         "good": ready["good"], "changes": find_changes(ready["good"], report["versions"])}
         return self._report
@@ -180,13 +181,13 @@ class Ops:
         failed = [item for item in report["checks"] if not item["ok"]]
         for item in failed:
             if not item["blocks_deploy"]:
-                say(f"참고: {item['name']}: {item['value']}. {item['fix']}")
+                say(f"참고: {item['name']}: {item['value']}. {plain_fix(item['fix'])}")
         if report["changes"]:
             say("참고: 마지막으로 정상 배포한 뒤 바뀐 것: " + changes_text(report["changes"]))
         newer = newer_app(report["apps"], app)
         if newer:  # 화면은 누르기 전에 물었다. 명령으로 배포할 때는 여기서만 알 수 있다
             say(f"참고: 이 보드는 더 새 앱({app_label(newer, app)})으로 배포된 적이 있습니다. 앱을 업데이트하는 것이 좋습니다.")
-        problems = [f"{item['name']}: {item['value']}. {item['fix']}" for item in failed if item["blocks_deploy"]]
+        problems = [f"{item['name']}: {item['value']}. {plain_fix(item['fix'])}" for item in failed if item["blocks_deploy"]]
         if report["measuring"]:
             problems.append("성능 측정이 돌고 있습니다. 끝난 뒤 다시 누르세요.")
         if problems:

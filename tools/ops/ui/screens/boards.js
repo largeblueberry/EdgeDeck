@@ -77,7 +77,7 @@ function boardCard(board) {
     : !board.reachable ? ["연결 안 됨", "bad"]
     : board.level === "ok" ? ["정상", "ok"]
     : board.level === "bad" ? ["확인 필요", "bad"]
-    : ["멈춤", "dim"];
+    : board.current ? ["프로그램 멈춤", "dim"] : ["연결됨", "ok"];
   badge.className = "small " + badgeClass;
   badge.textContent = badgeText;
   top.append(name, badge);

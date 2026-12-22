@@ -152,8 +152,10 @@ class DemoBoard(Board):
             return {"name": name, "ok": not fix, "value": value, "fix": fix}
 
         return {"board": "예시 보드 (실제 아님)", "jetson": True, "checked_at": datetime.now().astimezone().isoformat(timespec="milliseconds"),
-                "ok": False, "infos": [{"name": "메모리", "value": "2.1 / 7.4 GB 사용"}, {"name": "온도", "value": "48.5 °C (가장 높은 센서: tj-thermal)"}],
-                "checks": [check("L4T 버전", "36.4.4"), check("전원 모드", self.mode, "" if self.mode == "MAXN_SUPER" else "팀 기준은 MAXN_SUPER"),
+                "ok": False, "infos": [{"name": "메모리", "value": "2.1 / 7.4 GB 사용", "used_gb": 2.1, "total_gb": 7.4},
+                                        {"name": "온도", "value": "48.5 °C (가장 높은 센서: tj-thermal)", "celsius": 48.5},
+                                        {"name": "저장 공간", "value": "27 / 58 GB 사용", "used_gb": 26.8, "total_gb": 58.0}, {"name": "카메라", "value": "연결 안 됨"}],
+                "checks": [check("L4T 버전", "36.4.4"), check("전원 모드", self.mode, "" if self.mode == "MAXN_SUPER" else "팀 기준은 MAXN_SUPER입니다. 아래 전원 모드에서 바꿀 수 있습니다."),
                            check("TensorRT (Python)", "10.3.0"), check("CUDA 라이브러리", "/usr/local/cuda/lib64/libcudart.so"),
                            check("시각 동기화", "동기화됨"), check("저장 공간", "31.2 GB 남음")],
                 "versions": [{"group": group, "name": name, "value": value}

@@ -15,7 +15,8 @@ sys.path[:0] = [str(OPS), str(OPS.parent / "board_check")]
 import board_check
 import boards
 import board_side
-from environment import check_engine, check_needs, find_changes
+from environment import check_engine, check_linger, check_needs, find_changes, plain_fix
+from explain import explain_now
 
 JETPACK_5 = """installed\tlibcudnn8\t8.6.0.166-1
 installed\tcuda-toolkit-11-4\t11.4.19-1
@@ -125,6 +126,39 @@ class OtherBoardTest(unittest.TestCase):
             self.assertEqual(board_check.venv_packages(home), "onnxruntime 1.32.0 (sensor-venv), tflite_runtime 2.14.0 (venvs/coral)")
 
 
+class NowTest(unittest.TestCase):
+    """메모리와 온도를 "얼마나 남았고 괜찮은가"로 말한다."""
+
+    def now(self, used=0.9, celsius=59.9, jetson=False, disk_ok=True):
+        infos = [{"name": "메모리", "value": "", "used_gb": used, "total_gb": 3.7}, {"name": "온도", "value": "", "celsius": celsius},
+                 {"name": "저장 공간", "value": "", "used_gb": 25.0, "total_gb": 58.0}]
+        return {item["name"]: item for item in explain_now(infos, [{"name": "저장 공간", "ok": disk_ok}], jetson)}
+
+    def test_says_what_is_left_and_whether_it_is_fine(self):
+        now = self.now()
+        self.assertEqual([now[name]["value"] for name in ("메모리", "저장 공간", "온도")], ["2.8 GB 남음", "33 GB 남음", "60 °C"])
+        self.assertTrue(all(item["ok"] and 0 <= item["meter"] <= 1 for item in now.values()))
+
+    def test_warns_by_the_limit_of_each_board(self):
+        self.assertFalse(self.now(used=3.4)["메모리"]["ok"])
+        self.assertFalse(self.now(disk_ok=False)["저장 공간"]["ok"], "점검과 다른 말을 하지 않는다")
+        self.assertFalse(self.now(celsius=78)["온도"]["ok"])
+        self.assertTrue(self.now(celsius=78, jetson=True)["온도"]["ok"])
+
+    def test_leaves_out_what_could_not_be_read(self):
+        self.assertEqual(explain_now([{"name": "온도", "value": "확인 실패: x"}], [], False), [])
+
+    def test_real_readings_have_numbers(self):
+        disk = board_check.read_disk()
+        self.assertGreater(disk["total_gb"], disk["used_gb"])
+
+    def test_command_mark_never_reaches_a_sentence(self):
+        fix = check_linger(False)["fix"]
+        self.assertIn("\n$ sudo", fix)
+        self.assertNotIn("$ sudo", plain_fix(fix))
+        self.assertIn("sudo loginctl", plain_fix(fix))
+
+
 class CameraTest(unittest.TestCase):
     """카메라는 늘 꽂아 두지 않는다. 없는 것과 고장 난 것을 구분한다."""
 
@@ -149,7 +183,7 @@ class CameraTest(unittest.TestCase):
     def test_photo_and_reason_when_it_fails(self):
         camera = [{"kind": "pi", "name": "imx219", "id": "0"}]
         self.assertEqual(self.collect(camera, [b"\xff\xd8x"])["사진 찍기"]["photo"], "/9h4")
-        for error, expected in (("Device or resource busy", "다른 프로그램"), ("timeout", "영상이 오지 않음"), ("No module named 'cv2'", "OpenCV"), ("", "이유를 알 수 없음")):
+        for error, expected in (("Device or resource busy", "다른 프로그램"), ("timeout", "영상이 오지 않습니다"), ("No module named 'cv2'", "OpenCV"), ("", "이유를 알 수 없음")):
             step = self.collect(camera, RuntimeError(error))["사진 찍기"]
             self.assertFalse(step["ok"])
             self.assertIn(expected, step["value"])

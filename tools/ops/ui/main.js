@@ -36,7 +36,7 @@ function draw() {
   document.body.classList.toggle("setup", choosing());
   header.draw(app);
   if (state && !offline) {
-    statusScreen.draw(state, busy);
+    statusScreen.draw(state, busy, app.board);
     boardScreen.drawMode(state, busy);
     runsScreen.draw(state);
     measureScreen.draw(state, busy);
@@ -152,7 +152,7 @@ async function refreshBoard() {
   } while (checkAgain);
   checking = false;
   boardScreen.drawChecking(false);
-  header.draw(app);
+  draw();
 }
 
 /** 주소가 가리키는 실행을 노트북으로 받아 분석한 결과를 보여 준다. */
