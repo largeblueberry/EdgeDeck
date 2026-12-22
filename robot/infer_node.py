@@ -3,7 +3,7 @@
 
   python3 infer_node.py --engine ~/robot/shared/models/yolo26n_fp16.engine --logs ~/robot/logs
 
-SIGTERM이나 Ctrl+C를 받으면 이유를 남기고 끝낸다. 핵심 3번에서 ROS 2 노드로 바꾼다.
+SIGTERM이나 Ctrl+C를 받으면 이유를 남기고 끝낸다. 나중에 ROS 2 노드로 바꾼다.
 """
 import argparse
 import os
