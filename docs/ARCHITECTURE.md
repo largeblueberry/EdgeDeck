@@ -41,6 +41,7 @@ EdgeDeck은 터미널을 쓰지 않는 사람이 노트북에서 Jetson·라즈�
 | `repo.py` | Git: 배포할 버전, 바뀐 것, 앱 업데이트 | 원격 데이터 소스 |
 | `ops.py` | `Ops`: 보드 하나에 대한 일(상태, 점검, 배포, 분석). 캐시를 들고 있다. 명령줄 실행도 여기 | UseCase / ViewModel의 일 |
 | `session.py` | 지금 무엇을 보고 있나: 첫 화면, 예시, 내 보드. 보드별 `Ops`를 풀에 들고 전체 보드 현황(`overview`)을 병렬로 읽는다 | 화면 전환과 보드별 상태 풀 |
+| `editor.py` | 노트북의 VS Code와 Remote - SSH 확장을 찾아 보드의 폴더를 연다. 편집기는 만들지 않는다 | 다른 앱을 여는 Intent |
 | `connect.py` | 보드를 처음 연결한다. 비밀번호를 받을 새 창(`connect_window.py`)을 열고, 보드에서 `board_setup.sh`를 돌리고, 성공한 뒤에만 보드를 저장한다. `Board`가 생기기 전의 일이라 인터페이스 밖에 있다 | 로그인 화면과 계정 등록 |
 | `web.py` | 로컬 HTTP 서버 하나. 화면 파일과 API | Activity |
 | `launch.pyw` | 아이콘이 실행하는 파일. 이미 켜져 있으면 그 창을 앞으로 | 런처 |
@@ -56,6 +57,7 @@ EdgeDeck은 터미널을 쓰지 않는 사람이 노트북에서 Jetson·라즈�
 | `read_log(run)` | 실행 하나의 기록(gzip) |
 | `change_power_mode(mode, password)` | 전원 모드를 바꾼다 |
 | `open_terminal()` | 보드에 접속한 터미널을 연다 |
+| `open_editor()` | 보드의 홈 폴더를 노트북의 VS Code로 연다. 열 수 없으면 이유를 말한다 |
 
 ## 화면 전환
 

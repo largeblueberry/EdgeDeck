@@ -170,6 +170,9 @@ class Ops:
     def open_terminal(self):
         self.board.open_terminal()
 
+    def open_editor(self):
+        self.board.open_editor()
+
     def deploy(self, say, target):
         """target은 배포할 커밋. say(문장)로 진행을 알리고, 보드의 결과 기록을 돌려준다."""
         if not target:

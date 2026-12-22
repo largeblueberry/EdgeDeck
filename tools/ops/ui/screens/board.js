@@ -9,7 +9,7 @@ let running = false;  // 비밀번호 창의 안내 문장에 쓴다
 
 let prepareBoard;
 
-export function listen({ onMode, onRecheck, onPrepare }) {
+export function listen({ onMode, onRecheck, onPrepare, onEditor }) {
   prepareBoard = onPrepare;
   $("modes").addEventListener("click", event => {
     const button = event.target.closest("button");
@@ -25,6 +25,7 @@ export function listen({ onMode, onRecheck, onPrepare }) {
   $("mode-dialog").addEventListener("close", () => { $("password").value = ""; });  // Esc로 닫아도 비운다
   $("mode-cancel").addEventListener("click", () => $("mode-dialog").close());
   $("recheck").addEventListener("click", onRecheck);
+  $("open-editor").addEventListener("click", onEditor);
   $("camera-check").addEventListener("click", startCameraCheck);
 }
 
@@ -93,6 +94,7 @@ function askPassword(mode) {
 
 /** 버튼을 늘 보여 주고 지금 모드를 눌린 모양으로 표시한다. */
 export function drawMode(state, busy) {
+  $("open-editor").disabled = busy;
   running = state.running;
   $("mode-panel").hidden = !state.power_modes.length;  // Jetson에만 있다
   const names = USUAL.every(name => state.power_modes.includes(name)) ? USUAL : state.power_modes;

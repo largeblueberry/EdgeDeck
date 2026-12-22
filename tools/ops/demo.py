@@ -248,6 +248,9 @@ class DemoBoard(Board):
     def open_terminal(self):
         pass  # 예시 보드에는 접속할 곳이 없다
 
+    def open_editor(self):
+        raise BoardError("예시 보드에는 열 폴더가 없습니다. 진짜 보드를 연결하면 쓸 수 있습니다.")
+
 
 def main():
     parser = argparse.ArgumentParser(description="보드 없이 예시 데이터로 화면을 본다")

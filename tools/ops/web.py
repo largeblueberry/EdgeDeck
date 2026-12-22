@@ -240,6 +240,9 @@ def make_handler(session, port, job, pages, restart, connector):
                 if self.path == "/api/terminal":
                     ops.open_terminal()
                     return self.reply(202, {"error": ""})
+                if self.path == "/api/editor":
+                    ops.open_editor()
+                    return self.reply(202, {"error": ""})
                 if self.path == "/api/ask":
                     ops.ask_in_terminal(*self.read_body("tool", "run", "text"))
                     return self.reply(202, {"error": ""})
@@ -253,7 +256,7 @@ def make_handler(session, port, job, pages, restart, connector):
             except BoardError as error:
                 return self.reply(400, {"error": str(error)})
             except OSError as error:
-                return self.reply(500, {"error": f"터미널을 열지 못했습니다: {error}"})
+                return self.reply(500, {"error": f"{'VS Code를' if self.path == '/api/editor' else '터미널을'} 열지 못했습니다: {error}"})
             if self.path == "/api/mode":
                 work = lambda say: ops.change_mode(mode, password, say)
             elif action in ACTIONS:

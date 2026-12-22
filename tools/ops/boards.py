@@ -11,6 +11,7 @@ import subprocess
 from abc import ABC, abstractmethod
 from pathlib import Path
 
+import editor
 import paths
 from errors import BoardError, Unreachable
 
@@ -56,6 +57,10 @@ class Board(ABC):
     @abstractmethod
     def open_terminal(self):
         """보드에 접속한 터미널을 새 창으로 연다."""
+
+    @abstractmethod
+    def open_editor(self):
+        """보드의 홈 폴더를 노트북의 VS Code로 연다. 열 수 없으면 이유를 BoardError로."""
 
 
 def explain_connection(error):
@@ -186,3 +191,11 @@ class SshBoard(Board):
     def open_terminal(self):
         use_wt = bool(shutil.which("wt"))
         subprocess.Popen(terminal_command(self.address, use_wt), creationflags=0 if use_wt else NEW_CONSOLE)
+
+    def open_editor(self):
+        """배포한 코드(~/robot)가 아니라 홈을 연다. 배포본을 직접 고치면 배포 기록과 달라진다."""
+        code = editor.require_editor()
+        home = self.text("printf '%s' \"$HOME\"")[1]  # 꺼진 보드면 여기서 이유를 말한다. VS Code의 오류보다 알기 쉽다
+        if not home.startswith("/"):
+            raise BoardError("보드의 홈 폴더를 읽지 못했습니다.")
+        editor.open_folder(code, self.address, home)

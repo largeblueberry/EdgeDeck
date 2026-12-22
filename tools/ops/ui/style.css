@@ -371,7 +371,7 @@ dialog input, textarea {
   border: 1px solid var(--dim);
   border-radius: 6px;
 }
-#boards .buttons { margin-top: 0; }
+#boards .buttons, #board > .head .buttons { margin-top: 0; }
 .board-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));

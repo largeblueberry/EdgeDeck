@@ -25,6 +25,9 @@ const app = {
   openedRun: null,  // 자세히 보고 있는 실행의 번호
   busy: false,    // 배포처럼 오래 걸리는 일을 하는 중
 };
+const EDITOR_OPENED = "VS Code에서 보드의 홈 폴더를 엽니다. 처음이면 준비에 몇 분 걸릴 수 있고, 보드 종류를 물으면 Linux를 고르세요.\n"
+  + "열어 두면 보드 메모리를 약 650 MB 쓰고, 창을 닫아도 한동안 남습니다. 성능은 열기 전이나 보드를 다시 켠 뒤에 재세요.\n"
+  + "배포한 코드(robot 폴더)는 여기서 고치지 마세요. 배포 기록과 달라집니다.";
 let sessionVersion = 0;  // 세션이 바뀔 때마다 올라간다. 바꾸기 전에 보낸 느린 응답을 버리는 데 쓴다
 
 // --- 그리기 ---
@@ -265,6 +268,24 @@ async function prepareBoard() {
   refreshBoard();
 }
 
+/** 보드의 홈 폴더를 노트북의 VS Code로 연다. */
+async function openEditor() {
+  if (app.busy) return;
+  const version = sessionVersion;
+  const show = (ok, message) => { if (version === sessionVersion) drawJob({ running: false, ok, message }); };
+  app.busy = true;
+  draw();
+  drawJob({ running: true, steps: ["VS Code를 여는 중입니다"] });
+  try {
+    await api.openEditor();
+    show(true, EDITOR_OPENED);
+  } catch (error) {
+    show(false, error.message || "VS Code를 열지 못했습니다.");
+  }
+  app.busy = false;
+  draw();
+}
+
 /** 연결하는 중에 화면을 새로 고쳤으면 끝날 때까지 이어서 보여 준다. */
 async function resumeConnect() {
   const now = await api.loadConnect();
@@ -323,7 +344,7 @@ $("trouble-connection").addEventListener("click", async () => {
     $("trouble-connection").disabled = false;
   }
 });
-boardScreen.listen({ onMode: changeMode, onRecheck: refreshBoard, onPrepare: prepareBoard });
+boardScreen.listen({ onMode: changeMode, onRecheck: refreshBoard, onPrepare: prepareBoard, onEditor: openEditor });
 runScreen.listen({ onAgain: openRun, onAsk: () => askScreen.open(app.openedRun), onDelete: deleteOpenedRun });
 askScreen.listen();
 measureScreen.listen(() => api.openLab().catch(refresh));

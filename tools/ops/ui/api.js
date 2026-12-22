@@ -37,6 +37,7 @@ export const askInTerminal = (tool, run, text) => post("/api/ask", { tool, run, 
 export const openLab = () => post("/api/open-lab");
 export const loadSettings = () => call("/api/settings");
 export const openTerminal = () => post("/api/terminal");
+export const openEditor = () => post("/api/editor");
 /** 지금 무엇을 보고 있나: { mode: "setup" | "demo" | "board", board, address } */
 export const loadSession = () => call("/api/session");
 /** 등록된 보드 전체의 가벼운 연결 상태 목록. */
