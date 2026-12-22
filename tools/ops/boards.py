@@ -38,6 +38,10 @@ class Board(ABC):
         """보드 환경 점검(board_check.py --json)의 결과."""
 
     @abstractmethod
+    def check_camera(self):
+        """카메라를 쓸 수 있는지, 연결돼 있으면 사진이 찍히는지(board_check.py --camera). 사진은 보드에 남기지 않는다."""
+
+    @abstractmethod
     def send_release(self, commit, archive):
         """배포할 버전의 파일(tar)을 보드의 releases/<commit>에 둔다. 바꿔 끼우는 것은 call("deploy")가 한다."""
 
@@ -59,7 +63,7 @@ def explain_connection(error):
     if "Host key verification failed" in error:
         return "이 보드에 처음 접속합니다. 터미널에서 'ssh 계정@주소'로 한 번 접속해 yes라고 답한 뒤 다시 열어 주세요. 전에 쓰던 주소라면 보드가 바뀐 것일 수 있습니다."
     if "Permission denied (" in error:  # 괄호가 없으면 방화벽이 막은 것이다
-        return "보드가 이 노트북을 모릅니다. SSH 키를 등록해야 합니다. 방법은 tools/ops/README.md의 준비 3번에 있습니다."
+        return "보드가 이 노트북을 모릅니다. SSH 키를 등록해야 합니다. 방법은 tools/ops/README.md의 준비 1번에 있습니다."
     if "Connection refused" in error:
         return "보드는 켜져 있는데 SSH 접속을 받지 않습니다. 켜지는 중이면 잠시 기다리세요."
     return "보드에 연결할 수 없습니다. 보드의 전원, 같은 네트워크인지, 주소가 맞는지 확인하세요."
@@ -71,7 +75,7 @@ def terminal_command(address, windows_terminal):
     주소는 저장할 때 형식을 검사했다(store.is_address). -로 시작하지 않아 ssh 옵션으로 읽히지 않는다.
     """
     if windows_terminal:
-        return ["wt", "new-tab", "--title", "Jetson 보드", "ssh", address]
+        return ["wt", "new-tab", "--title", "보드", "ssh", address]
     return ["cmd", "/k", "ssh", address]  # 접속이 끊겨도 창이 바로 닫히지 않아 이유를 읽을 수 있다
 
 
@@ -121,6 +125,9 @@ class SshBoard(Board):
 
     def check(self):
         return self._script(BOARD_CHECK, ["--json"], 60)
+
+    def check_camera(self):
+        return self._script(BOARD_CHECK, ["--camera"], 90)
 
     def send_release(self, commit, archive):
         receive = (f"set -e; cd ~/robot/releases; new=$(mktemp -d .new-XXXXXX); trap 'rm -rf \"$new\"' EXIT; "

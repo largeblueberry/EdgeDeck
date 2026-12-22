@@ -195,6 +195,42 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(self.request("/api/boards/remove", {"address": "pi@192.168.0.51"})[1]["mode"], "setup")
 
 
+    def test_disconnected_board_is_never_contacted(self):
+        address = "jetson@192.168.0.50"
+        self.request("/api/boards", {"address": address, "label": "Orin Nano"})
+        board = self.session.current()[1].board
+        body = {"address": address, "connected": ""}
+        self.assertEqual(self.request("/api/boards/connection", body, header=False)[0], 403)
+        status, session = self.request("/api/boards/connection", body)
+        self.assertEqual((status, session["mode"], session["paused"], session["board_count"]), (200, "board", True, 1))
+
+        for path, sent in (("/api/state", None), ("/api/board", None), ("/api/run/1", None), ("/api/log/1", None), ("/api/ask/1", None),
+                           ("/api/do/stop", {}), ("/api/do/deploy", {"commit": "a"}), ("/api/mode", {"mode": "25W", "password": "x"}),
+                           ("/api/delete-run", {"run": "1"}), ("/api/terminal", {}), ("/api/camera", {}), ("/api/open-lab", {})):
+            self.assertEqual(self.request(path, sent)[0], 409, path)
+        card, = self.request("/api/boards")[1]["boards"]
+        self.assertEqual((card["paused"], card["summary"]), (True, "연결 해제됨"))
+        self.assertEqual(board.method_calls, [], "해제한 보드에는 한 번도 접속하지 않는다")
+
+        self.assertFalse(self.request("/api/boards/connection", {"address": address, "connected": True})[1]["paused"], "참/거짓 값으로 보내도 된다")
+        board.check_camera.return_value = {"cameras": [], "steps": []}
+        self.assertEqual(self.request("/api/camera", {}), (200, {"cameras": [], "steps": []}))
+
+    def test_disconnect_survives_restart_and_adding_again_connects(self):
+        import session
+        address = "jetson@192.168.0.50"
+        self.request("/api/boards", {"address": address})
+        self.request("/api/boards/connection", {"address": address, "connected": ""})
+        self.assertTrue(session.Session.from_settings(make_board=lambda _: None).is_paused(), "앱을 다시 켜도 해제한 채로 있다")
+        self.request("/api/boards", {"address": address})
+        self.assertFalse(self.session.is_paused())
+
+    def test_unknown_or_demo_board_cannot_be_disconnected(self):
+        self.assertEqual(self.request("/api/boards/connection", {"address": "a@192.168.0.9", "connected": ""})[0], 400)
+        self.request("/api/session", {"mode": "demo"})
+        self.assertEqual(self.request("/api/boards/connection", {"address": "demo-ok", "connected": ""})[0], 400)
+
+
 class BundledPythonTest(unittest.TestCase):
     """설치 파일의 Python은 실행한 파일의 폴더를 모듈 경로에 넣지 않는다(python314._pth). -I가 같은 조건을 만든다.
 

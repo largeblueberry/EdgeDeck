@@ -5,11 +5,13 @@ Jetson이 아니면(라즈베리파이 등) Jetson에만 있는 항목을 뺀다
 
   python3 board_check.py           터미널에 출력 (모두 통과하면 종료 코드 0, 아니면 1)
   python3 board_check.py --json    JSON으로 출력 (측정 기록에 붙이는 용도)
+  python3 board_check.py --camera  카메라를 쓸 수 있는지 보고, 꽂혀 있으면 사진 한 장을 찍어 JSON으로 출력
   python3 board_check.py --serve   웹 화면 (Ctrl+C로 종료)
 
 보드에 기본으로 있는 Python만 쓴다. 따로 설치할 것이 없다.
 """
 import argparse
+import base64
 import functools
 import importlib.util
 import json
@@ -129,6 +131,16 @@ def check_voltage():
     return True, "부족했던 적 없음"
 
 
+def check_heat():
+    """get_throttled의 3번 비트는 지금, 19번 비트는 켠 뒤로 온도 때문에 느려졌다는 뜻이다."""
+    flags = int(run("vcgencmd", "get_throttled").split("=")[1], 16)
+    if flags & 1 << 3:
+        return False, "지금 뜨거워서 느려져 있음"
+    if flags & 1 << 19:
+        return False, "켠 뒤로 뜨거워서 느려진 적이 있음"
+    return True, "느려진 적 없음"
+
+
 def check_disk():
     free_gb = shutil.disk_usage("/").free / 1024**3
     return free_gb >= MIN_FREE_GB, f"{free_gb:.1f} GB 남음"
@@ -149,7 +161,8 @@ COMMON_CHECKS = [
     ("시각 동기화", check_time_sync, "인터넷 연결 확인 후 sudo timedatectl set-ntp true"),
     ("저장 공간", check_disk, f"{MIN_FREE_GB} GB 이상 필요. sudo apt clean"),
 ]
-PI_CHECKS = [("전원 전압", check_voltage, "5V 3A 어댑터와 굵은 케이블로 바꾼다. USB 장치가 많으면 전원이 따로 있는 허브를 쓴다")]
+PI_CHECKS = [("전원 전압", check_voltage, "5V 3A 어댑터와 굵은 케이블로 바꾼다. USB 장치가 많으면 전원이 따로 있는 허브를 쓴다"),
+             ("과열", check_heat, "방열판이나 팬을 달고 바람이 통하게 둔다")]
 
 
 def is_jetson():
@@ -181,7 +194,123 @@ def read_temperature():
     return f"{celsius:.1f} °C (가장 높은 센서: {name})"
 
 
-INFOS = [("메모리", read_memory), ("온도", read_temperature)]
+# --- 카메라: 늘 꽂아 두는 것이 아니므로 없어도 고장이 아니다 ---
+
+V4L = Path("/sys/class/video4linux")
+PI_CONFIG = (Path("/boot/firmware/config.txt"), Path("/boot/config.txt"))
+PHOTO_SECONDS = 20
+USB_PHOTO = """
+import sys, cv2
+camera = cv2.VideoCapture(sys.argv[1], cv2.CAP_V4L2)
+for _ in range(10):  # 처음 몇 장은 밝기를 맞추는 중이다
+    ok, frame = camera.read()
+if not ok:
+    sys.exit("no frame")
+frame = cv2.resize(frame, (640, max(1, frame.shape[0] * 640 // frame.shape[1])))
+sys.stdout.buffer.write(cv2.imencode(".jpg", frame)[1].tobytes())
+"""
+
+
+def parse_pi_cameras(text):
+    """rpicam-hello --list-cameras의 "0 : imx219 [3280x2464 ...] (/base/...)" 줄. USB 카메라는 따로 찾으므로 뺀다."""
+    return [{"kind": "pi", "name": name, "id": number}
+            for number, name, path in re.findall(r"^\s*(\d+) : (\S+) \[.*?\] \((.*?)\)", text, re.M) if "usb" not in path]
+
+
+def find_cameras():
+    """[{"kind": "pi" | "usb" | "csi", "name", "id"}]. /dev/video*가 있는지로 보지 않는다. 파이는 카메라가 없어도 10개 넘게 있다."""
+    cameras, failed = [], None
+    if shutil.which("rpicam-hello"):
+        try:
+            cameras += parse_pi_cameras(run("rpicam-hello", "--list-cameras"))
+        except (OSError, RuntimeError, subprocess.TimeoutExpired) as error:
+            failed = error  # USB 카메라는 이 도구와 상관없이 찾는다
+    for video in sorted(V4L.glob("video*")):
+        try:
+            name, index = (video / "name").read_text().strip(), (video / "index").read_text().strip()
+            if index != "0":  # 카메라 하나가 여러 개로 보인다. 첫 번째가 영상이다
+                continue
+            if "usb" in (video / "device").resolve().as_posix():
+                cameras.append({"kind": "usb", "name": name, "id": "/dev/" + video.name})
+            elif name.startswith("vi-output"):  # Jetson의 CSI 카메라
+                cameras.append({"kind": "csi", "name": name.split(",", 1)[-1].strip(), "id": "/dev/" + video.name})
+        except OSError:  # 읽는 사이에 뽑혔다
+            pass
+    if failed and not cameras:  # 확인하지 못한 것을 "없음"이라고 하지 않는다
+        raise failed
+    return cameras
+
+
+def read_cameras():
+    return ", ".join(camera["name"] for camera in find_cameras()) or "연결 안 됨"
+
+
+def pi_camera_setting(text):
+    """config.txt가 카메라를 스스로 찾게 돼 있나. 카메라 이름을 직접 적은 것(dtoverlay=imx219 등)도 된다."""
+    lines = [line.strip() for line in text.splitlines()]
+    return "camera_auto_detect=1" in lines or any(re.match(r"dtoverlay=(imx|ov|arducam)", line) for line in lines)
+
+
+def explain_photo(error):
+    """(값, 할 일). 도구의 영어 오류를 고칠 곳으로 바꾼다."""
+    low = error.lower()
+    if "busy" in low or "in use" in low or "failed to acquire" in low:
+        return "다른 프로그램이 카메라를 쓰고 있음", "그 프로그램을 멈춘 뒤 다시 점검한다"
+    if "timed out" in low or "timeout" in low or "no frame" in low:
+        return "카메라는 보이지만 영상이 오지 않음", "보드 전원을 끄고 케이블을 양쪽 끝까지 다시 꽂는다"
+    if "no module named" in low:
+        return "OpenCV가 없어 찍어 보지 못함", "sudo apt install -y python3-opencv"
+    return "찍지 못함: " + (error.strip().splitlines() or ["이유를 알 수 없음"])[-1][-200:], "케이블을 확인하고 다시 점검한다"
+
+
+def take_photo(camera):
+    """사진 한 장(JPEG). 보드에 파일로 남기지 않는다."""
+    command = (["rpicam-still", "-n", "-t", "1000", "--camera", camera["id"], "--width", "640", "--height", "480", "-o", "-"]
+               if camera["kind"] == "pi" else [sys.executable, "-c", USB_PHOTO, camera["id"]])
+    try:
+        result = subprocess.run(command, capture_output=True, timeout=PHOTO_SECONDS)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError("timeout") from None
+    if result.returncode != 0 or not result.stdout.startswith(b"\xff\xd8"):
+        raise RuntimeError(result.stderr.decode("utf-8", "replace"))
+    return result.stdout
+
+
+def collect_camera():
+    """카메라를 꽂으면 쓸 수 있는 상태인지, 꽂혀 있으면 사진이 찍히는지. ok가 None이면 고장이 아니라 아직 모르는 것이다."""
+    steps = []
+
+    def add(name, ok, value, fix="", **more):
+        steps.append({"name": name, "ok": ok, "value": value, "fix": fix, **more})
+
+    if shutil.which("vcgencmd"):  # 라즈베리파이
+        tool = bool(shutil.which("rpicam-still"))
+        add("카메라 도구", tool, "있음" if tool else "없음", "" if tool else "sudo apt install -y rpicam-apps-lite")
+        config = next((file for file in PI_CONFIG if file.is_file()), None)
+        ready = bool(config) and pi_camera_setting(config.read_text(errors="replace"))
+        add("카메라 자동 인식 설정", ready, "켜짐" if ready else "꺼짐",
+            "" if ready else f"{config or PI_CONFIG[0]}에 camera_auto_detect=1을 적고 재부팅한다")
+    try:
+        cameras = find_cameras()
+    except Exception as error:
+        add("카메라 연결", False, f"확인 실패: {error}", "잠시 뒤 다시 점검한다")
+        return {"cameras": [], "steps": steps}
+    if not cameras:
+        add("카메라 연결", None, "연결된 카메라가 없습니다",
+            "쓰려면: 리본 케이블 카메라는 보드 전원을 끄고 꽂은 뒤 켠다. USB 카메라는 켜진 채로 꽂아도 된다")
+    for camera in cameras:
+        add("카메라 연결", True, f"{camera['name']} ({'USB' if camera['kind'] == 'usb' else '리본 케이블'})")
+        if camera["kind"] == "csi":
+            add("사진 찍기", None, "Jetson의 리본 케이블 카메라는 아직 찍어 보지 못합니다")
+            continue
+        try:
+            add("사진 찍기", True, "찍힘. 아래 사진이 맞는지 보세요", photo=base64.b64encode(take_photo(camera)).decode())
+        except (OSError, RuntimeError) as error:
+            add("사진 찍기", False, *explain_photo(str(error)))
+    return {"cameras": cameras, "steps": steps}
+
+
+INFOS = [("메모리", read_memory), ("온도", read_temperature), ("카메라", read_cameras)]
 
 
 # --- 설치된 버전: 없으면 None. 컨테이너 안은 보지 않는다 ---
@@ -215,6 +344,30 @@ def python_package(name):
         return metadata.version(name)
     except metadata.PackageNotFoundError:
         return None
+
+
+VENV_PACKAGES = ("onnxruntime", "onnxruntime_gpu", "tflite_runtime", "ai_edge_litert", "torch", "ultralytics", "ncnn")
+
+
+def venv_packages(home=None):
+    """홈 폴더 바로 아래와 그 한 칸 아래 가상환경의 추론 패키지. 파이 OS는 pip로 시스템에 깔지 못하게 막아서 대개 여기에 있다."""
+    home, found = home or Path.home(), []
+    try:
+        for config in sorted((*home.glob("*/pyvenv.cfg"), *home.glob("*/*/pyvenv.cfg"))):
+            for info in sorted(config.parent.glob("lib/python*/site-packages/*.dist-info")):
+                name, _, version = info.name[:-len(".dist-info")].partition("-")
+                if name.lower() in VENV_PACKAGES:
+                    found.append(f"{name} {version} ({config.parent.relative_to(home).as_posix()})")
+    except OSError:  # 읽을 수 없는 폴더 하나 때문에 다른 버전까지 잃지 않는다
+        pass
+    return ", ".join(found) or None
+
+
+def pi_buses():
+    """핀에 센서를 이을 수 있게 켜져 있는 통신."""
+    dev = Path("/dev")
+    names = [name for name, on in (("I2C", (dev / "i2c-1").exists()), ("SPI", any(dev.glob("spidev*"))), ("UART", (dev / "serial0").exists())) if on]
+    return ", ".join(names) or None
 
 
 def opencv():
@@ -268,6 +421,7 @@ def read_versions():
             "모델": board_model(),
             **({"JetPack": JETPACK_BY_L4T.get(l4t, "표에 없는 버전"), "L4T": l4t} if jetson else {}),
             "운영체제": system and system.group(1), "커널": platform.release(), "USB 직렬 장치(MCU)": serial_devices(),
+            **({"켜진 센서 통신": pi_buses()} if shutil.which("vcgencmd") else {}),
         },
         **({"GPU와 추론": {
             "CUDA": cuda(), "cuDNN": packages(r"libcudnn\d+(-cuda-\d+)?"),
@@ -277,6 +431,7 @@ def read_versions():
             "Python": platform.python_version(), "numpy": python_package("numpy"), "OpenCV": opencv(),
             "PyTorch": python_package("torch"),
             "ONNX Runtime": python_package("onnxruntime-gpu") or python_package("onnxruntime"),
+            "가상환경의 추론 패키지": venv_packages(),
         },
         "로봇과 컨테이너": {
             "ROS 2": ", ".join(ros) or None, "Docker": docker and docker.group(),
@@ -384,6 +539,7 @@ def main():
     parser = argparse.ArgumentParser(description="보드 상태 확인 (읽기 전용)")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--json", action="store_true", help="JSON으로 출력")
+    mode.add_argument("--camera", action="store_true", help="카메라 점검을 JSON으로 출력")
     mode.add_argument("--serve", action="store_true", help="웹 화면을 띄운다")
     parser.add_argument("--port", type=int, default=8090)
     parser.add_argument("--host", default="127.0.0.1",
@@ -392,6 +548,9 @@ def main():
 
     if args.serve:
         return serve(args.host, args.port)
+    if args.camera:
+        print(json.dumps(collect_camera(), ensure_ascii=False))
+        return 0
     report = collect()
     if args.json:
         print(json.dumps(report, ensure_ascii=False, indent=2))

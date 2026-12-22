@@ -76,6 +76,18 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(store.load_boards(), [{"address": "me@192.168.0.10", "label": ""}])
         self.assertEqual(store.load_address(), "me@192.168.0.10")
 
+    def test_disconnected_board_stays_in_the_list(self):
+        store.save_board("dev@192.168.0.50", "Orin Nano")
+        store.save_board("pi@192.168.0.51", "Pi 4", activate=False)
+        store.set_paused("dev@192.168.0.50", True)
+        store.save_board("dev@192.168.0.50", "새 이름")  # 이름을 바꾸거나 다시 골라도 해제한 채로 둔다
+        self.assertEqual(store.load_boards(), [{"address": "dev@192.168.0.50", "label": "새 이름", "paused": True},
+                                               {"address": "pi@192.168.0.51", "label": "Pi 4"}])
+        store.set_paused("dev@192.168.0.50", False)
+        self.assertNotIn("paused", store.find_board("dev@192.168.0.50"))
+        with self.assertRaises(store.BoardError):
+            store.set_paused("none@192.168.0.52", True)
+
     def test_multiple_boards_add_preserve_label_and_remove(self):
         store.save_board("dev@192.168.0.50", "Orin Nano")
         store.save_board("pi@192.168.0.51", "라즈베리파이", activate=False)

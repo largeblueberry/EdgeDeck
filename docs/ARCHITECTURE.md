@@ -50,6 +50,7 @@ EdgeDeck은 터미널을 쓰지 않는 사람이 노트북에서 Jetson·라즈�
 |---|---|
 | `call(command, *arguments)` | 보드에서 `board_side.py`의 명령을 실행하고 JSON 결과를 받는다 |
 | `check()` | 보드 환경 점검(`board_check.py --json`) |
+| `check_camera()` | 카메라를 쓸 수 있는지, 꽂혀 있으면 사진이 찍히는지(`board_check.py --camera`). 버튼을 누를 때만 한다 |
 | `send_release(commit, archive)` | 배포할 버전의 파일을 보드로 보낸다 |
 | `read_log(run)` | 실행 하나의 기록(gzip) |
 | `change_power_mode(mode, password)` | 전원 모드를 바꾼다 |
@@ -68,6 +69,8 @@ EdgeDeck은 터미널을 쓰지 않는 사람이 노트북에서 Jetson·라즈�
 ```
 
 화살표는 모두 `POST /api/session` 하나입니다. 서버는 세션을 바꾸고, 화면은 상태를 다시 읽습니다. 업데이트할 때만 프로그램을 다시 켭니다.
+
+보드마다 **연결 해제**와 **다시 연결**이 있습니다. 해제한 보드는 목록에 남지만 앱이 접속하지 않습니다. 보드에 접속하는 요청은 모두 `web.py`의 `board_ops()`를 지나므로 거기서 막고, 보드 현황(`overview`)은 해제한 보드를 건너뜁니다. 해제 여부는 `settings.json`에 있어 앱을 다시 켜도 유지됩니다. 보드에서 도는 프로그램은 건드리지 않습니다.
 
 ## 앱 업데이트와 로봇 코드 배포
 

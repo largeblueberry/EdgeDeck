@@ -113,6 +113,9 @@ class Ops:
                         "good": ready["good"], "changes": find_changes(ready["good"], report["versions"])}
         return self._report
 
+    def check_camera(self):
+        return self.board.check_camera()
+
     def read_log(self, run):
         """실행 하나의 기록 전체를 gzip으로 받는다."""
         return self.board.read_log(run)

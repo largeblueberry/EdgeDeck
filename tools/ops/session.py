@@ -60,10 +60,11 @@ class Session:
             mode, active_key = self.mode, self._active_key
             demo_list = list(self._demo_list)
         if mode == DEMO:
-            return [{"address": key, "label": label, "active": key == active_key, "demo": True} for key, label in demo_list]
+            return [{"address": key, "label": label, "active": key == active_key, "demo": True, "paused": False} for key, label in demo_list]
         saved = store.load_boards()
         active = active_key if mode == BOARD else store.load_address()
-        return [{"address": item["address"], "label": item["label"], "active": item["address"] == active, "demo": False} for item in saved]
+        return [{"address": item["address"], "label": item["label"], "active": item["address"] == active, "demo": False,
+                 "paused": bool(item.get("paused"))} for item in saved]
 
     def describe(self):
         with self._lock:
@@ -71,11 +72,25 @@ class Session:
             demo_list = dict(self._demo_list)
         if mode == DEMO:
             return {"mode": mode, "board": ops.board.name if ops else "", "address": active_key,
-                    "label": demo_list.get(active_key, ""), "board_count": len(demo_list)}
+                    "label": demo_list.get(active_key, ""), "board_count": len(demo_list), "paused": False}
         saved = store.load_boards()
         entry = next((item for item in saved if item["address"] == active_key), None)
         return {"mode": mode, "board": ops.board.name if ops else "", "address": store.load_address(),
-                "label": entry["label"] if entry else "", "board_count": len(saved)}
+                "label": entry["label"] if entry else "", "board_count": len(saved), "paused": bool(entry and entry.get("paused"))}
+
+    def is_paused(self):
+        """지금 보드의 연결을 사용자가 해제해 두었나. 해제한 보드에는 접속하지 않는다."""
+        with self._lock:
+            mode, address = self.mode, self._active_key
+        return mode == BOARD and bool((store.find_board(address) or {}).get("paused"))
+
+    def set_connected(self, address, connected):
+        """보드를 목록에 둔 채 연결을 해제하거나 다시 연결한다. 보드에서 도는 프로그램은 건드리지 않는다."""
+        with self._lock:
+            if self.mode == DEMO:
+                raise BoardError("예시 보드는 연결을 해제할 수 없습니다.")
+        store.set_paused(address, not connected)
+        return self.describe()
 
     def use_setup(self):
         self._switch(SETUP, None, "")
@@ -127,6 +142,8 @@ class Session:
                 raise BoardError("예시 화면에서는 보드를 추가할 수 없습니다.")
             was_setup = self.mode == SETUP
         entry = store.save_board(address, label=label, activate=select)
+        if entry.pop("paused", False):  # 해제해 둔 보드를 다시 추가했다. 연결하겠다는 뜻이다
+            store.set_paused(entry["address"], False)
         if select or was_setup:
             self.use_board(entry["address"], save=False)
         return entry
@@ -157,6 +174,9 @@ class Session:
 
         def probe(item):
             address, label = item["address"], item["label"]
+            if item["paused"]:  # 사용자가 해제했다. 접속하지 않는다
+                return {"address": address, "label": label, "active": item["active"], "reachable": False, "paused": True,
+                        "level": "idle", "summary": "연결 해제됨", "detail": "", "current": None, "running": False, "jetson": None, "demo": False}
             ops = demo_pool[address] if mode == DEMO else self._get_or_create_ops(address)
             try:
                 brief = ops.read_brief()

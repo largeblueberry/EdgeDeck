@@ -55,6 +55,7 @@
     <h1 id="trouble-title" role="status">보드를 확인하는 중입니다</h1>
     <p id="lost" hidden></p>
     <p id="trouble-detail"></p>
+    <p><button id="trouble-connection" hidden></button></p>
   </section>
 
   <section id="boards" hidden>
@@ -93,10 +94,15 @@
       </div>
       <div id="modes" role="group" aria-label="전원 모드"></div>
     </div>
+    <div class="panel" id="camera-panel">
+      <div class="head"><div><h2>카메라</h2><p id="camera-about" class="small dim" role="status"></p></div><button id="camera-check">카메라 점검</button></div>
+      <ul id="camera-steps" class="checks" hidden></ul>
+      <div id="camera-photos"></div>
+    </div>
     <div id="board-body" hidden>
       <div class="panel" id="changes-panel"><h2 id="changes-title"></h2><dl id="changes" class="facts"></dl><p id="changes-about" class="small dim"></p></div>
       <div class="columns versions" id="versions"></div>
-      <div class="panel"><h2 id="checks-title"></h2><ul id="checks"></ul></div>
+      <div class="panel"><h2 id="checks-title"></h2><ul id="checks" class="checks"></ul></div>
     </div>
   </section>
 
@@ -188,7 +194,7 @@
     <label for="board-add-label">이름 <span class="small dim">(비워도 됩니다)</span></label>
     <input id="board-add-label" autocomplete="off" placeholder="예: Orin Nano 1">
     <label for="board-add-address">보드 주소</label>
-    <input id="board-add-address" autocomplete="off" spellcheck="false" placeholder="예: jetson@192.168.0.10" required>
+    <input id="board-add-address" autocomplete="off" spellcheck="false" placeholder="예: jetson@192.168.0.10, pi@192.168.0.20" required>
     <p id="board-add-result" class="small bad" role="status"></p>
     <div class="buttons"><button type="button" id="board-add-cancel">취소</button><button id="board-add-save" class="main">추가</button></div>
   </form>

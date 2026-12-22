@@ -11,8 +11,9 @@ async function call(path, options) {
     throw new AppClosed();
   }
   const body = await response.json();
+  // paused: 사용자가 연결을 해제한 보드다.
   // setup: 아직 보드를 고르지 않았다(첫 화면). 보드에 연결하지 못한 것과 다르다
-  if (!response.ok) throw Object.assign(new Error(body.error), { status: response.status, setup: Boolean(body.setup) });
+  if (!response.ok) throw Object.assign(new Error(body.error), { status: response.status, setup: Boolean(body.setup), paused: Boolean(body.paused) });
   return body;
 }
 
@@ -42,6 +43,9 @@ export const loadSession = () => call("/api/session");
 export const loadBoards = () => call("/api/boards");
 export const addBoard = (address, label = "", select = false) => post("/api/boards", { address, label, select: select ? "true" : "" });
 export const removeBoard = address => post("/api/boards/remove", { address });
+/** 보드를 목록에 둔 채 연결을 해제하거나 다시 연결한다. 해제한 보드에는 앱이 접속하지 않는다. */
+export const setConnected = (address, connected) => post("/api/boards/connection", { address, connected: connected ? "true" : "" });
+export const checkCamera = () => post("/api/camera");
 /** 첫 화면, 예시, 내 보드 사이를 옮긴다. 프로그램은 다시 켜지지 않는다. address는 mode가 "board"일 때만. */
 export const changeSession = (mode, address = "") => post("/api/session", { mode, address });
 export const logAddress = run => "/api/log/" + run;

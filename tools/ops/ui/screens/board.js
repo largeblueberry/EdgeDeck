@@ -1,4 +1,5 @@
 // 보드 환경: 전원 모드, 정상 배포 뒤 바뀐 버전, 설치된 버전, 점검.
+import { checkCamera } from "../api.js";
 import { $, line, pair, sign, when } from "../parts.js";
 
 const USUAL = ["25W", "MAXN_SUPER"];  // 이 둘이 있으면 이것만 보여 준다. 없는 보드에서는 있는 것을 모두 보여 준다
@@ -20,6 +21,56 @@ export function listen({ onMode, onRecheck }) {
   $("mode-dialog").addEventListener("close", () => { $("password").value = ""; });  // Esc로 닫아도 비운다
   $("mode-cancel").addEventListener("click", () => $("mode-dialog").close());
   $("recheck").addEventListener("click", onRecheck);
+  $("camera-check").addEventListener("click", startCameraCheck);
+}
+
+// --- 카메라: 늘 꽂아 두는 것이 아니므로 없어도 문제로 세지 않는다. 점검은 누를 때만 한다 ---
+
+let cameraCheck = 0;  // 보드를 바꾸면 올라간다. 옛 보드의 느린 답을 버린다
+
+/** 다른 보드로 바꿨다. 옛 보드의 점검 결과와 사진을 지운다. */
+export function resetCamera() {
+  cameraCheck += 1;
+  $("camera-check").disabled = false;
+  $("camera-about").textContent = "";
+  $("camera-steps").hidden = true;
+  $("camera-steps").replaceChildren();
+  $("camera-photos").replaceChildren();
+}
+
+async function startCameraCheck() {
+  resetCamera();
+  const mine = cameraCheck;
+  $("camera-check").disabled = true;
+  $("camera-about").textContent = "점검하는 중입니다. 카메라가 있으면 사진을 한 장 찍습니다.";
+  try {
+    const result = await checkCamera();
+    if (mine === cameraCheck) drawCamera(result);
+  } catch (error) {
+    if (mine === cameraCheck) $("camera-about").textContent = "점검하지 못했습니다. " + (error.message || "");
+  } finally {
+    if (mine === cameraCheck) $("camera-check").disabled = false;
+  }
+}
+
+function drawCamera({ cameras, steps }) {
+  const wrong = steps.filter(step => step.ok === false).length;
+  $("camera-about").textContent = wrong ? `확인할 것이 ${wrong}개 있습니다.`
+    : cameras.length ? "점검을 마쳤습니다. 사진은 저장하지 않습니다."
+    : "연결된 카메라가 없습니다. 카메라를 꽂은 뒤 다시 점검하세요.";
+  $("camera-steps").replaceChildren(...steps.map(step => {
+    const li = document.createElement("li");
+    li.append(sign(step.ok), line(step.name), line(step.value));
+    if (step.fix) li.append(line(step.fix, "small dim"));
+    return li;
+  }));
+  $("camera-steps").hidden = false;
+  $("camera-photos").replaceChildren(...steps.filter(step => step.photo).map(step => {
+    const photo = document.createElement("img");
+    photo.src = "data:image/jpeg;base64," + step.photo;
+    photo.alt = "방금 보드의 카메라로 찍은 사진";
+    return photo;
+  }));
 }
 
 function askPassword(mode) {
@@ -61,8 +112,12 @@ export function drawFailure(message) {
 }
 
 export function drawReport(report) {
+  const camera = report.infos.find(item => item.name === "카메라")?.value;
+  if ($("camera-steps").hidden && !$("camera-check").disabled) $("camera-about").textContent = camera ? `카메라: ${camera}` : "";
   const groups = Map.groupBy(report.versions, item => item.group);
-  $("versions").replaceChildren(...[...groups].map(([group, items]) => versionPanel(group, items)));
+  const now = report.infos.filter(item => item.name !== "카메라");  // 카메라는 위의 칸에 있다
+  $("versions").replaceChildren(...(now.length ? [versionPanel("확인한 순간의 상태", now)] : []),
+    ...[...groups].map(([group, items]) => versionPanel(group, items)));
 
   const different = report.checks.filter(item => !item.ok), same = report.checks.filter(item => item.ok);
   const summary = different.length ? `점검에서 확인할 것 ${different.length}개` : "점검한 것이 모두 정상입니다";

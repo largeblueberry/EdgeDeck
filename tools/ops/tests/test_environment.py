@@ -110,6 +110,71 @@ class OtherBoardTest(unittest.TestCase):
                 self.assertEqual(board_check.check_voltage()[0], ok, flags)
 
 
+    def test_heat_flags(self):
+        for flags, ok in (("0x0", True), ("0x8", False), ("0x80000", False), ("0x50005", True)):
+            with patch.object(board_check, "run", return_value=f"throttled={flags}"):
+                self.assertEqual(board_check.check_heat()[0], ok, flags)
+
+    def test_packages_in_virtual_environments(self):
+        """파이는 추론 패키지를 가상환경에 둔다. 시스템만 보면 있는데 없다고 말한다."""
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            for venv, package in (("sensor-venv", "onnxruntime-1.32.0"), ("venvs/coral", "tflite_runtime-2.14.0"), ("venvs/coral", "flask-3.0")):
+                (home / venv / "lib/python3.13/site-packages" / f"{package}.dist-info").mkdir(parents=True)
+                (home / venv / "pyvenv.cfg").touch()
+            self.assertEqual(board_check.venv_packages(home), "onnxruntime 1.32.0 (sensor-venv), tflite_runtime 2.14.0 (venvs/coral)")
+
+
+class CameraTest(unittest.TestCase):
+    """카메라는 늘 꽂아 두지 않는다. 없는 것과 고장 난 것을 구분한다."""
+
+    def collect(self, cameras, photo=None, config="camera_auto_detect=1\n", tools=True):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "config.txt"
+            file.write_text(config)
+            which = lambda name: name if tools or name == "vcgencmd" else None
+            with patch.object(board_check, "PI_CONFIG", (file,)), patch.object(board_check.shutil, "which", which), \
+                    patch.object(board_check, "find_cameras", return_value=cameras), patch.object(board_check, "take_photo", side_effect=photo):
+                return {step["name"]: step for step in board_check.collect_camera()["steps"]}
+
+    def test_no_camera_is_not_a_fault(self):
+        steps = self.collect([])
+        self.assertEqual([step["ok"] for step in steps.values()], [True, True, None])
+
+    def test_not_ready_for_a_camera(self):
+        steps = self.collect([], config="#camera_auto_detect=1\n", tools=False)
+        self.assertEqual([step["ok"] for step in steps.values()], [False, False, None])
+        self.assertTrue(board_check.pi_camera_setting("camera_auto_detect=0\n dtoverlay=imx219\n"))
+
+    def test_photo_and_reason_when_it_fails(self):
+        camera = [{"kind": "pi", "name": "imx219", "id": "0"}]
+        self.assertEqual(self.collect(camera, [b"\xff\xd8x"])["사진 찍기"]["photo"], "/9h4")
+        for error, expected in (("Device or resource busy", "다른 프로그램"), ("timeout", "영상이 오지 않음"), ("No module named 'cv2'", "OpenCV"), ("", "이유를 알 수 없음")):
+            step = self.collect(camera, RuntimeError(error))["사진 찍기"]
+            self.assertFalse(step["ok"])
+            self.assertIn(expected, step["value"])
+
+    def test_usb_camera_is_found_when_the_ribbon_tool_fails(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(board_check, "V4L", Path(folder)), \
+                patch.object(board_check.shutil, "which", return_value="x"), patch.object(board_check, "run", side_effect=RuntimeError("libcamera")):
+            with self.assertRaises(RuntimeError, msg="확인하지 못한 것을 없음이라고 하지 않는다"):
+                board_check.find_cameras()
+            device = Path(folder) / "video0"
+            (device / "device/usb").mkdir(parents=True)
+            (device / "name").write_text("C270\n")
+            (device / "index").write_text("0\n")
+            real = Path.resolve
+            with patch.object(Path, "resolve", lambda path, *a: real(path, *a) / "usb1" if path.name == "device" else real(path, *a)):
+                self.assertEqual([camera["name"] for camera in board_check.find_cameras()], ["C270"])
+
+    def test_list_from_the_tool(self):
+        text = ("Available cameras\n-----------------\n0 : imx219 [3280x2464 10-bit RGGB] (/base/soc/i2c0mux/i2c@1/imx219@10)\n"
+                "    Modes: 'SRGGB10_CSI2P' : 640x480 [206.65 fps - (1000, 752)/1280x960 crop]\n"
+                "1 : HD [1920x1080] (/base/scb/pcie@7d500000/pci@0,0/usb@0,0-1.4:1.0-046d:0825)\n")
+        self.assertEqual(board_check.parse_pi_cameras(text), [{"kind": "pi", "name": "imx219", "id": "0"}])
+        self.assertEqual(board_check.parse_pi_cameras("No cameras available!"), [])
+
+
 class DeployCommandTest(unittest.TestCase):
     def test_versions_survive_the_trip_to_the_board(self):
         versions = {"OpenCV": "4.8.0 (CPU만 사용)", "ROS 2": None, "이상한 값": "'; $(x) \""}

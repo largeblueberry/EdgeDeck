@@ -211,12 +211,12 @@ main {
 .versions dd { font-weight: 600; }
 .versions dd.dim { font-weight: 400; }
 #versions { align-items: stretch; }
-#checks li {
+.checks li {
   display: grid;
   grid-template-columns: 18px 150px minmax(0, 1fr);
   gap: 0 10px;
 }
-#checks .small { grid-column: 3; }
+.checks .small { grid-column: 3; }
 
 .log li {
   display: grid;
@@ -393,6 +393,11 @@ dialog input, textarea {
   padding: 8px 18px;
   border-top: 1px solid var(--line);
 }
+.board-grid > .board-card { margin-top: 0; }
+#board-body, #trouble-connection { margin-top: 20px; }
+.board-card-buttons { display: flex; gap: 6px; }
+#camera-panel .head { margin-bottom: 0; }
+#camera-photos img { display: block; max-width: 100%; margin-top: 12px; }
 .board-card-remove {
   min-height: 28px;
   min-width: 0;
@@ -442,6 +447,6 @@ dialog input, textarea {
   nav a { padding: 0 10px; gap: 6px; }
   .evidence li { grid-template-columns: 72px minmax(0, 1fr); }
   .evidence li > :nth-child(3) { grid-column: 2; }
-  #checks li { grid-template-columns: 18px minmax(0, 1fr); }
-  #checks li > :nth-child(n + 3) { grid-column: 2; }
+  .checks li { grid-template-columns: 18px minmax(0, 1fr); }
+  .checks li > :nth-child(n + 3) { grid-column: 2; }
 }

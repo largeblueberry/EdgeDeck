@@ -61,7 +61,8 @@ def _normalize(data):
         if not is_address(address) or address in seen:
             continue
         seen.add(address)
-        boards.append({"address": address, "label": str(item.get("label") or "").strip()[:40]})
+        boards.append({"address": address, "label": str(item.get("label") or "").strip()[:40],
+                       **({"paused": True} if item.get("paused") is True else {})})
     active = str(data.get("board") or "").strip()
     if is_address(active) and active not in seen:
         boards.insert(0, {"address": active, "label": ""})
@@ -140,6 +141,19 @@ def save_board(address, label=None, *, activate=True):
         active = address if activate or not current["board"] else current["board"]
         write_whole(paths.settings(), json.dumps({"format": FORMAT, "board": active, "boards": boards}, ensure_ascii=False, indent=2))
         return dict(entry)
+
+
+def set_paused(address, paused):
+    """보드를 목록에 둔 채 연결만 끊거나 다시 잇는다. 앱을 다시 켜도 유지된다."""
+    with _lock:
+        current = _normalize(load_raw())
+        entry = next((item for item in current["boards"] if item["address"] == address), None)
+        if entry is None:
+            raise BoardError("목록에 없는 보드입니다.")
+        entry.pop("paused", None)
+        if paused:
+            entry["paused"] = True
+        write_whole(paths.settings(), json.dumps(current, ensure_ascii=False, indent=2))
 
 
 def remove_board(address):
