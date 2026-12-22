@@ -7,7 +7,10 @@ const USUAL = ["25W", "MAXN_SUPER"];  // 이 둘이 있으면 이것만 보여 �
 const modeButtons = () => [...$("modes").children];
 let running = false;  // 비밀번호 창의 안내 문장에 쓴다
 
-export function listen({ onMode, onRecheck }) {
+let prepareBoard;
+
+export function listen({ onMode, onRecheck, onPrepare }) {
+  prepareBoard = onPrepare;
   $("modes").addEventListener("click", event => {
     const button = event.target.closest("button");
     if (button && button.getAttribute("aria-pressed") !== "true") askPassword(button.dataset.mode);
@@ -185,6 +188,16 @@ function versionPanel(group, items) {
 function checkRow(item) {
   const li = document.createElement("li");
   li.append(sign(item.notice ? null : item.ok), line(item.name), line(item.value));
-  if (!item.ok) li.append(advice(item.fix + (item.blocks_deploy && !item.notice ? "\n해결해야 배포할 수 있습니다." : "")));
+  if (item.ok) return li;
+  const todo = advice(item.fix + (item.blocks_deploy && !item.notice ? "\n해결해야 배포할 수 있습니다." : ""));
+  if (item.prepare) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "prepare";
+    button.textContent = "준비 마치기";
+    button.addEventListener("click", prepareBoard);
+    todo.append(button);
+  }
+  li.append(todo);
   return li;
 }

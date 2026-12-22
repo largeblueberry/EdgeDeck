@@ -44,7 +44,7 @@
     </div>
     <form id="setup-form" class="panel choice">
       <div><label for="setup-address"><strong>내 보드 연결하기</strong></label>
-        <p class="small dim">보드의 계정과 주소를 적어 주세요. 예: jetson@192.168.0.10</p>
+        <p class="small dim">보드를 켜고 같은 네트워크에 연결한 뒤 계정과 주소를 적어 주세요. 예: jetson@192.168.0.10, pi@raspberrypi.local</p>
         <input id="setup-address" autocomplete="off" spellcheck="false" placeholder="계정@주소" required>
         <p id="setup-result" class="small bad" role="status"></p></div>
       <button id="setup-connect" class="main">연결하기</button>
@@ -203,13 +203,13 @@
 <dialog id="board-add-dialog" aria-labelledby="board-add-title">
   <form id="board-add-form">
     <h2 id="board-add-title">보드 추가</h2>
-    <p class="small dim">연결할 Linux 보드의 계정과 주소를 적어 주세요.</p>
+    <p class="small dim">Jetson이나 라즈베리파이를 켜고 계정과 주소를 적어 주세요. 처음이면 보드 비밀번호를 물어보는 창이 열립니다.</p>
     <label for="board-add-label">이름 <span class="small dim">(비워도 됩니다)</span></label>
     <input id="board-add-label" autocomplete="off" placeholder="예: Orin Nano 1">
     <label for="board-add-address">보드 주소</label>
     <input id="board-add-address" autocomplete="off" spellcheck="false" placeholder="예: jetson@192.168.0.10, pi@192.168.0.20" required>
     <p id="board-add-result" class="small bad" role="status"></p>
-    <div class="buttons"><button type="button" id="board-add-cancel">취소</button><button id="board-add-save" class="main">추가</button></div>
+    <div class="buttons"><button type="button" id="board-add-cancel">닫기</button><button id="board-add-save" class="main">연결</button></div>
   </form>
 </dialog>
 </body>

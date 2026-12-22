@@ -203,7 +203,7 @@ class DemoBoard(Board):
         if command == "status":
             return self._status()
         if command == "preflight":
-            return {"engine": {"found": True, "path": "", "tensorrt": "10.3.0"}, "linger": True, "measuring": False, "good": self.good, "releases": []}
+            return {"engine": {"found": True, "path": "", "tensorrt": "10.3.0"}, "linger": True, "keeps_logs": True, "measuring": False, "good": self.good, "releases": []}
         if command == "stop":
             self._stop()
             self.history.append(self._entry("stop", self.current, self.current))

@@ -48,7 +48,14 @@ def check_needs(program, report):
 
 def check_linger(linger):
     return {"name": "연결이 끊겨도 계속 돌기", "ok": linger, "value": "켜짐" if linger else "꺼짐", "blocks_deploy": not linger,
-            "fix": "" if linger else '지금은 노트북과 연결이 끊기면 보드 프로그램도 꺼집니다. 설정의 터미널 열기로 접속해 아래 명령을 한 번만 실행하세요.\n$ sudo loginctl enable-linger "$USER"'}
+            "prepare": not linger, "fix": "" if linger else "지금은 노트북과 연결이 끊기면 보드 프로그램도 꺼집니다. 보드 환경의 '준비 마치기'를 누르세요."}
+
+
+def check_logs(kept):
+    """prepare는 '준비 마치기'(connect.py)로 고칠 수 있다는 뜻이다. 확인하지 못했으면(None) 말하지 않는다."""
+    return [] if kept is None else [{
+        "name": "재부팅해도 로그 남기기", "ok": kept, "value": "켜짐" if kept else "꺼짐", "blocks_deploy": False, "prepare": not kept,
+        "fix": "" if kept else "지금은 보드가 갑자기 꺼지면 이유를 찾을 수 없습니다. '준비 마치기'를 누르면 로그를 저장 장치에 최대 200 MB까지 남깁니다."}]
 
 
 def find_changes(good, versions):

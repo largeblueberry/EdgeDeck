@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import shlex
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,7 +16,7 @@ sys.path[:0] = [str(OPS), str(OPS.parent / "board_check")]
 import board_check
 import boards
 import board_side
-from environment import check_engine, check_linger, check_needs, find_changes, plain_fix
+from environment import check_engine, check_linger, check_logs, check_needs, find_changes, plain_fix
 from explain import explain_now
 
 JETPACK_5 = """installed\tlibcudnn8\t8.6.0.166-1
@@ -153,10 +154,21 @@ class NowTest(unittest.TestCase):
         self.assertGreater(disk["total_gb"], disk["used_gb"])
 
     def test_command_mark_never_reaches_a_sentence(self):
-        fix = check_linger(False)["fix"]
-        self.assertIn("\n$ sudo", fix)
-        self.assertNotIn("$ sudo", plain_fix(fix))
-        self.assertIn("sudo loginctl", plain_fix(fix))
+        self.assertEqual(plain_fix("켜세요.\n$ sudo timedatectl set-ntp true"), "켜세요. sudo timedatectl set-ntp true")
+
+    def test_prepare_button_only_when_it_helps(self):
+        self.assertTrue(check_linger(False)["prepare"])
+        self.assertFalse(check_linger(True)["prepare"])
+        self.assertEqual([item["prepare"] for item in check_logs(False)], [True])
+        self.assertEqual(check_logs(None), [], "확인하지 못한 것을 꺼졌다고 하지 않는다")
+
+    def test_the_last_log_setting_wins(self):
+        def kept(text, code=0):
+            with patch.object(board_side.subprocess, "run", return_value=subprocess.CompletedProcess([], code, text, "")):
+                return board_side.keeps_logs()
+        self.assertFalse(kept("[Journal]\n#Storage=auto\n# /usr/lib/40-rpi.conf\nStorage=volatile\n"))
+        self.assertTrue(kept("Storage=volatile\n# /etc/90-edgedeck.conf\nStorage=persistent\n"))
+        self.assertIsNone(kept("", 1))
 
 
 class CameraTest(unittest.TestCase):

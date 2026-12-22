@@ -10,7 +10,7 @@ Git과 Python을 따로 설치하지 않아도 됩니다. 설치 파일 하나�
 2. **Windows의 PC 보호** 창이 뜨면 **추가 정보**를 누른 뒤 **실행**을 누르세요. 서명하지 않은 파일이라 뜹니다
 3. 설치가 끝나면 EdgeDeck이 열립니다. 처음에는 둘 중 하나를 고르세요
    - **예시로 둘러보기**: 보드 없이 지어낸 값으로 화면을 봅니다. 다음에 켜면 다시 묻습니다
-   - **내 보드 연결하기**: `계정@주소`를 적습니다. 그 전에 아래 "보드 준비"를 마쳐야 접속됩니다
+   - **내 보드 연결하기**: `계정@주소`를 적고 **연결**을 누릅니다
 
 관리자 권한 없이 사용자 폴더(`%LOCALAPPDATA%\Programs\Jetson Ops`, 기존 설치본 업그레이드 호환 유지)에 깔립니다. 지우려면 Windows 설정의 **앱**에서 EdgeDeck을 제거하세요. 저장한 보드 주소와 측정 기록(`%LOCALAPPDATA%\Jetson Ops`), 보드에 등록한 SSH 키(사용자 폴더의 `.ssh`)는 남습니다.
 
@@ -18,26 +18,33 @@ Git과 Python을 따로 설치하지 않아도 됩니다. 설치 파일 하나�
 
 ## 보드 준비 (보드마다 처음 한 번)
 
-다음 버전에서 버튼으로 바뀝니다. 지금은 PowerShell에서 합니다. `계정@주소`는 자기 보드의 것으로 바꾸세요.
+1. 보드를 켜고 노트북과 같은 네트워크에 연결하세요
+2. EdgeDeck 첫 화면이나 **보드 현황 → 보드 추가**에 `계정@주소`를 적고 **연결**을 누르세요
+3. 새 창이 열리면 묻는 말에 `yes`, 그다음 보드 비밀번호를 넣으세요. `[EdgeDeck]`으로 시작하는 줄이 나오면 한 번 더 넣으세요. 입력해도 화면에 보이지 않습니다
 
-설치 파일로 깔았다면 PowerShell에서 먼저 앱 폴더로 가세요. 아래 명령은 Windows에 들어 있는 `ssh`만 씁니다.
+이미 준비된 보드는 창 없이 바로 추가됩니다. 비밀번호는 `ssh`가 직접 받고 앱은 저장하지 않습니다.
+
+연결할 때 보드에서 바뀌는 것은 세 가지입니다.
+
+| 바뀌는 것 | 되돌리기 (보드에서) |
+| --- | --- |
+| `~/.ssh/authorized_keys`에 이 노트북의 키 한 줄 추가 | 그 줄을 지웁니다 |
+| 접속을 끊어도 내 프로그램이 계속 돌게 함 | `sudo loginctl disable-linger "$USER"` |
+| 재부팅해도 시스템 로그를 최대 200 MB까지 남김 | `sudo rm /etc/systemd/journald.conf.d/90-edgedeck.conf` 뒤 재부팅 |
+
+버튼으로 안 될 때만 PowerShell에서 직접 등록하세요. `계정@주소`는 자기 보드의 것으로 바꾸세요. 키를 만들 때 묻는 것에는 Enter만 누르세요. 암호를 넣으면 앱이 접속하지 못합니다. 등록한 뒤 앱에서 다시 **연결**을 누르면 나머지를 마칩니다.
 
 ```powershell
-cd "$env:LOCALAPPDATA\Programs\Jetson Ops\app"
+if (-not (Test-Path "$env:USERPROFILE\.ssh\id_ed25519")) { ssh-keygen -t ed25519 }
+Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | ssh 계정@주소 "mkdir -p ~/.ssh && chmod 700 ~/.ssh && tr -d '\r' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
+ssh 계정@주소 hostname
 ```
 
-1. 노트북을 보드에 등록하세요. `계정@주소`는 자기 보드의 것으로 바꾸세요
+### 추론 엔진 만들기 (Jetson에서 TensorRT를 쓸 때만)
 
-   ```powershell
-   if (-not (Test-Path "$env:USERPROFILE\.ssh\id_ed25519")) { ssh-keygen -t ed25519 }
-   Get-Content "$env:USERPROFILE\.ssh\id_ed25519.pub" | ssh 계정@주소 "mkdir -p ~/.ssh && chmod 700 ~/.ssh && tr -d '\r' >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys"
-   ssh 계정@주소 hostname
-   ```
+앱 폴더의 PowerShell에서 실행하세요. 설치 파일로 깔았다면 `cd "$env:LOCALAPPDATA\Programs\Jetson Ops\app"`로 먼저 갑니다.
 
-   - 키를 만들 때 묻는 것에는 Enter만 누르세요. 암호를 넣으면 이 도구가 접속하지 못합니다
-   - 처음 접속하면 묻는 말에 `yes`, 그다음 보드 비밀번호를 넣으세요. 마지막 줄이 비밀번호 없이 보드 이름을 보여 주면 성공입니다
-2. 보드가 접속을 끊어도 프로그램을 계속 돌리게 하고 시스템 로그를 남기게 하세요: [06의 9](../../docs/06_JETSON_SETUP.md)
-3. 보드에서 쓸 추론 엔진을 만드세요. 몇 분 걸리고 그동안 화면에 아무것도 나오지 않습니다. 엔진은 만든 보드에서만 쓸 수 있습니다
+- 보드에서 쓸 추론 엔진을 만드세요. 몇 분 걸리고 그동안 화면에 아무것도 나오지 않습니다. 엔진은 만든 보드에서만 쓸 수 있습니다
 
    ```powershell
    ssh 계정@주소 "mkdir -p ~/bench/models ~/robot/shared/models && wget -O ~/bench/models/yolo26n.onnx https://github.com/ultralytics/assets/releases/download/v8.4.0/yolo26n.onnx"
@@ -46,6 +53,7 @@ cd "$env:LOCALAPPDATA\Programs\Jetson Ops\app"
    ```
 
    건너뛰면 배포가 "추론 엔진: 없음"으로 막히지만, 보드 환경 화면은 볼 수 있습니다
+
 ## 저장소로 쓰기 (개발하는 사람)
 
 Git과 Python이 있으면 저장소에서 바로 켤 수 있습니다. 고친 코드를 보드에서 시험할 때 씁니다. 모듈의 경계와 데이터 위치는 [ARCHITECTURE](../../docs/ARCHITECTURE.md)에 있습니다. 설치본과 같은 데이터 폴더(`%LOCALAPPDATA%\Jetson Ops`)를 씁니다.
@@ -71,7 +79,7 @@ Python은 설치 첫 화면에서 **Add python.exe to PATH**를 켜세요. 설�
 
 | 화면에 나온 말 | 할 일 |
 | --- | --- |
-| 보드가 이 노트북을 모릅니다 | 준비 3번을 다시 하세요 |
+| 보드가 이 노트북을 모릅니다 | **보드 추가**에서 같은 주소로 **연결**을 누르세요 |
 | 보드에 연결할 수 없습니다 | 보드 전원과 네트워크를 확인하세요. 주소를 바꾸려면 설정 화면의 '보드 주소 바꾸기'를 쓰세요 |
 | 추론 엔진: 없음, 또는 다른 TensorRT로 만들었음 | 아래 "엔진 다시 만들기"를 따라 하세요 |
 
@@ -96,9 +104,9 @@ L4T, TensorRT, 전원 모드의 팀 기준은 [`board_check.py`](../board_check/
 | 라즈베리파이 4 등 Linux 보드 (SSH, systemd, Python 3.8 이상) | 배포, 되돌리기, 상태, 연결 끊김, 실행 기록 분석, 바뀐 버전, 온도와 메모리, 전압 부족(파이만) | 전원 모드, 성능 측정. 지금 `robot/`의 프로그램은 TensorRT를 써서 배포가 막힙니다 |
 | MCU (Arduino, ESP32, STM32 등) | Jetson이나 파이에 USB로 꽂으면 보드 환경에 이름이 나옵니다. 배포한 뒤 빠지면 "바뀐 것"에 나옵니다 | 펌웨어 올리기. Arduino IDE, PlatformIO처럼 그 보드의 도구를 쓰세요. 핀(UART, CAN)에 직접 이은 것은 보이지 않습니다 |
 
-Jetson이 아닌 Linux는 WSL에서 배포, 자동 되돌리기, 분석까지 확인했습니다. 실제 라즈베리파이와 MCU로는 아직 확인하지 않았습니다.
+Jetson이 아닌 Linux는 WSL에서 배포, 자동 되돌리기, 분석까지 확인했습니다. 실제 라즈베리파이 4에서는 연결과 보드 환경, 카메라가 없을 때의 점검까지 확인했습니다. 파이에 배포하는 것과 MCU는 아직 확인하지 않았습니다.
 
-준비에서 4번(접속을 끊어도 돌게 하기)까지 같고, 엔진을 만드는 5번은 건너뛰세요.
+연결하는 방법은 같습니다. 추론 엔진 만들기는 건너뛰세요.
 
 ## 자기 프로그램을 배포한다면
 

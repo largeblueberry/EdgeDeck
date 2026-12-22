@@ -342,6 +342,18 @@ def delete_run(run_id, who=""):
     return {"ok": True, "deleted": run_id, "audit_saved": audit_saved}
 
 
+def keeps_logs():
+    """재부팅해도 시스템 로그가 남나. 확인하지 못하면 None. 판단은 board_setup.sh의 keeps_logs와 같다."""
+    try:
+        shown = subprocess.run(["systemd-analyze", "cat-config", "systemd/journald.conf"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if shown.returncode != 0:
+        return None
+    storage = re.findall(r"^Storage=(\S*)", shown.stdout, re.M)[-1:] or [""]  # 같은 설정이 여러 번 나오면 마지막 것이 이긴다
+    return storage[0] == "persistent" or storage[0] in ("", "auto") and Path("/var/log/journal").is_dir()
+
+
 def preflight(engine=None):
     """engine은 배포할 프로그램이 쓰는 엔진 파일의 이름. 배포할 수 있는지 판단할 재료. 판단은 노트북의 environment.py가 한다."""
     linger = subprocess.run(["loginctl", "show-user", str(os.getuid()), "-p", "Linger", "--value"], capture_output=True, text=True)
@@ -349,7 +361,7 @@ def preflight(engine=None):
     file = engine and MODELS / engine
     found = bool(engine) and file.is_file()
     return {"engine": engine and {"found": found, "path": f"~/robot/shared/models/{engine}", "tensorrt": engine_version(file) if found else None},
-            "linger": linger.stdout.strip() == "yes", "measuring": is_measuring(), "apps": deployed_apps(read_history()),
+            "linger": linger.stdout.strip() == "yes", "keeps_logs": keeps_logs(), "measuring": is_measuring(), "apps": deployed_apps(read_history()),
             "good": good and {"ts": good["ts"], "commit": good["commit"], "versions": good["versions"]},
             "releases": sorted(folder.name for folder in RELEASES.glob("[!.]*"))}
 

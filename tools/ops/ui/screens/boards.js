@@ -1,12 +1,14 @@
 // 보드 현황: 등록된 보드들의 가벼운 연결·실행 상태를 카드 그리드로 보여 준다.
 // 카드를 누르면 그 보드를 선택하고 기존의 상세 화면(보드 환경)을 그대로 연다.
-import { addBoard, changeSession, loadBoards, removeBoard, setConnected } from "../api.js";
+import { changeSession, loadBoards, loadSession, removeBoard, setConnected } from "../api.js";
+import { connect, saved } from "../connect.js";
 import { $, commitLine, line } from "../parts.js";
 
-let callbacks = {}, loading = false;
+let callbacks = {}, loading = false, again = false, connecting = false;
 
-export function listen({ onSelect, onSession }) {
-  callbacks = { onSelect, onSession };
+/** onNotice(문장): 보드 추가 창을 닫아 둔 사이에 끝난 연결의 결과를 알린다. */
+export function listen({ onSelect, onSession, onNotice }) {
+  callbacks = { onSelect, onSession, onNotice };
   $("boards-recheck").addEventListener("click", refresh);
   $("board-add-cancel").addEventListener("click", () => $("board-add-dialog").close());
   $("board-add-form").addEventListener("submit", submitAdd);
@@ -28,6 +30,7 @@ const shortReason = detail => !detail || detail.startsWith("보드에 연결할 
   ? "보드가 응답하지 않습니다. 전원과 네트워크를 확인하세요." : detail.split("\n")[0];
 
 function openAddDialog() {
+  if (connecting) return $("board-add-dialog").showModal();  // 하던 연결의 주소와 진행을 그대로 보여 준다
   $("board-add-result").textContent = "";
   $("board-add-label").value = "";
   $("board-add-address").value = "";
@@ -35,7 +38,10 @@ function openAddDialog() {
 }
 
 export async function refresh() {
-  if (loading) return;
+  if (loading) {
+    again = true;  // 꺼진 보드가 있으면 몇 초 걸린다. 그사이 바뀐 목록은 끝난 뒤 한 번 더 읽는다
+    return;
+  }
   loading = true;
   $("boards-recheck").disabled = true;
   $("boards-about").textContent = "보드 연결 상태를 확인하는 중입니다.";
@@ -47,6 +53,10 @@ export async function refresh() {
   } finally {
     loading = false;
     $("boards-recheck").disabled = false;
+  }
+  if (again) {
+    again = false;
+    await refresh();
   }
 }
 
@@ -127,7 +137,7 @@ function boardCard(board) {
     toggle.type = "button";
     toggle.className = "small board-card-remove";
     toggle.textContent = board.paused ? "다시 연결" : "연결 해제";
-    toggle.addEventListener("click", () => connect(board, toggle));
+    toggle.addEventListener("click", () => toggleConnection(board, toggle));
     const buttons = document.createElement("div");
     buttons.className = "board-card-buttons";
     buttons.append(toggle, menu);
@@ -150,7 +160,7 @@ async function select(board, button) {
 }
 
 /** 해제해도 목록에 남고 보드에서 도는 프로그램은 계속 돈다. 되돌리기 쉬우므로 묻지 않는다. */
-async function connect(board, button) {
+async function toggleConnection(board, button) {
   button.disabled = true;
   try {
     const session = await setConnected(board.address, board.paused);
@@ -180,16 +190,24 @@ async function submitAdd(event) {
   event.preventDefault();
   const label = $("board-add-label").value.trim();
   const address = $("board-add-address").value.trim();
-  $("board-add-save").disabled = true;
-  $("board-add-result").textContent = "";
+  const say = (text, bad = false) => {
+    $("board-add-result").textContent = text;
+    $("board-add-result").className = "small " + (bad ? "bad" : "dim");
+  };
+  const fail = text => $("board-add-dialog").open ? say(text, true) : callbacks.onNotice(text);
+  $("board-add-save").disabled = connecting = true;
+  say("");
   try {
-    const { session } = await addBoard(address, label);
-    $("board-add-dialog").close();
-    callbacks.onSession(session);
-    await refresh();
+    const result = await connect(address, label, say);
+    if (saved(result)) {
+      callbacks.onSession(await loadSession());
+      refresh();
+    }
+    if (result.state === "done") $("board-add-dialog").close();
+    else fail(result.message);
   } catch (error) {
-    $("board-add-result").textContent = error.message || "추가하지 못했습니다.";
+    fail(error.message || "연결하지 못했습니다.");
   } finally {
-    $("board-add-save").disabled = false;
+    $("board-add-save").disabled = connecting = false;
   }
 }

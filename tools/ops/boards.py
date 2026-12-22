@@ -60,12 +60,18 @@ class Board(ABC):
 
 def explain_connection(error):
     """처음 쓰는 사람은 전원보다 접속 준비에서 막힌다. 고칠 곳이 다르므로 나눠서 말한다."""
+    if "REMOTE HOST IDENTIFICATION HAS CHANGED" in error:  # 다른 보드일 수도 있어 앱이 스스로 지우지 않는다
+        return "전에 이 주소로 접속한 보드와 다른 보드입니다. SD 카드를 다시 구웠거나 보드를 바꾼 것이 맞다면 터미널에서 'ssh-keygen -R 주소'(계정@ 없이)를 실행한 뒤 다시 연결하세요."
     if "Host key verification failed" in error:
-        return "이 보드에 처음 접속합니다. 터미널에서 'ssh 계정@주소'로 한 번 접속해 yes라고 답한 뒤 다시 열어 주세요. 전에 쓰던 주소라면 보드가 바뀐 것일 수 있습니다."
+        return "이 보드에 처음 접속합니다. 보드 현황의 '보드 추가'에서 이 주소로 연결을 누르세요."
     if "Permission denied (" in error:  # 괄호가 없으면 방화벽이 막은 것이다
-        return "보드가 이 노트북을 모릅니다. SSH 키를 등록해야 합니다. 방법은 tools/ops/README.md의 준비 1번에 있습니다."
+        return "보드가 이 노트북을 모릅니다. 보드 현황의 '보드 추가'에서 이 주소로 연결을 누르세요."
     if "Connection refused" in error:
         return "보드는 켜져 있는데 SSH 접속을 받지 않습니다. 켜지는 중이면 잠시 기다리세요."
+    if "Could not resolve hostname" in error:
+        return "이 이름의 보드를 찾지 못했습니다. 오타가 없는지 보고, 이름 대신 IP 주소를 적어 보세요."
+    if "Not allowed at this time" in error or "Connection closed by" in error or "Connection reset by" in error:
+        return "보드가 접속을 끊었습니다. 비밀번호를 여러 번 틀리면 잠시 막습니다. 1분쯤 뒤에 다시 하세요."
     return "보드에 연결할 수 없습니다. 보드의 전원, 같은 네트워크인지, 주소가 맞는지 확인하세요."
 
 
@@ -83,22 +89,28 @@ def terminal_name():
     return "Windows 터미널" if shutil.which("wt") else "명령 프롬프트"
 
 
+def run_ssh(address, command, stdin=None, timeout=30):
+    """비밀번호를 묻지 않는 접속으로 명령 하나를 실행한다. 답이 없으면 Unreachable."""
+    for _ in range(SSH_TRIES):
+        try:
+            result = subprocess.run(["ssh", *SSH_OPTIONS, address, command], input=stdin,
+                                    stdin=None if stdin is not None else subprocess.DEVNULL,
+                                    capture_output=True, timeout=timeout, creationflags=NO_WINDOW)
+        except subprocess.TimeoutExpired:
+            raise Unreachable("보드가 응답하지 않습니다.") from None
+        # 노트북이 연결할 포트를 열지 못한 경우다. 보드에 닿기 전이라 다시 해도 같은 일을 두 번 하지 않는다
+        if not (result.returncode == 255 and b"Bad address" in result.stderr):
+            break
+    return result
+
+
 class SshBoard(Board):
     def __init__(self, address):
         self.address = self.name = address
 
     def ssh(self, command, stdin=None, timeout=30):
         """명령 하나를 실행한다. 보드에 닿지 못했으면 Unreachable, 닿았지만 들어가지 못했으면 BoardError."""
-        for _ in range(SSH_TRIES):
-            try:
-                result = subprocess.run(["ssh", *SSH_OPTIONS, self.address, command], input=stdin,
-                                        stdin=None if stdin is not None else subprocess.DEVNULL,
-                                        capture_output=True, timeout=timeout, creationflags=NO_WINDOW)
-            except subprocess.TimeoutExpired:
-                raise Unreachable("보드가 응답하지 않습니다.") from None
-            # 노트북이 연결할 포트를 열지 못한 경우다. 보드에 닿기 전이라 다시 해도 같은 일을 두 번 하지 않는다
-            if not (result.returncode == 255 and b"Bad address" in result.stderr):
-                break
+        result = run_ssh(self.address, command, stdin, timeout)
         if result.returncode == 255:
             error = result.stderr.decode("utf-8", "replace")
             answered = "Permission denied (" in error or "Host key verification failed" in error  # 보드에 닿았지만 들어가지 못했다

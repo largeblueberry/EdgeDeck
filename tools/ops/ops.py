@@ -24,7 +24,7 @@ from analyze import analyze
 from board_side import parse_lines
 from boards import Board, SshBoard, terminal_name  # noqa: F401  terminal_name은 web이 쓴다
 from ending import describe_ending
-from environment import changes_text, check_engine, check_linger, check_needs, find_changes, plain_fix
+from environment import changes_text, check_engine, check_linger, check_logs, check_needs, find_changes, plain_fix
 from errors import BoardError, Unreachable  # noqa: F401  화면과 명령줄이 여기서 가져간다
 from explain import explain_now, explain_reason, explain_run, explain_state
 from repo import REPO, app_version, changes, describe, fetch, git, is_newer_app, is_trial, latest, pack, read_about, read_program, trial, version_tuple
@@ -109,6 +109,7 @@ class Ops:
         if report["jetson"] and ready["engine"]:
             report["checks"].append(check_engine(ready["engine"], tensorrt))
         report["checks"].append(check_linger(ready["linger"]))
+        report["checks"] += check_logs(ready.get("keeps_logs"))
         report["now"] = explain_now(report["infos"], report["checks"], report["jetson"])
         self._report = {**report, "measuring": ready["measuring"], "releases": ready["releases"], "apps": ready.get("apps", []),
                         "good": ready["good"], "changes": find_changes(ready["good"], report["versions"])}

@@ -41,7 +41,9 @@ export const openTerminal = () => post("/api/terminal");
 export const loadSession = () => call("/api/session");
 /** 등록된 보드 전체의 가벼운 연결 상태 목록. */
 export const loadBoards = () => call("/api/boards");
-export const addBoard = (address, label = "", select = false) => post("/api/boards", { address, label, select: select ? "true" : "" });
+/** 연결을 시작한다. 보드는 성공한 뒤에 목록에 들어간다. 진행은 loadConnect로 본다: { running, state, address, message } */
+export const startConnect = (address, label = "") => post("/api/connect", { address, label });
+export const loadConnect = () => call("/api/connect");
 export const removeBoard = address => post("/api/boards/remove", { address });
 /** 보드를 목록에 둔 채 연결을 해제하거나 다시 연결한다. 해제한 보드에는 앱이 접속하지 않는다. */
 export const setConnected = (address, connected) => post("/api/boards/connection", { address, connected: connected ? "true" : "" });

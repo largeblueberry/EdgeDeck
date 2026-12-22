@@ -136,7 +136,7 @@ class Session:
         self._switch(BOARD, self._get_or_create_ops(address), address)
 
     def add_board(self, address, label="", *, select=False):
-        """보드를 목록에 추가(또는 이름 변경)한다. 첫 보드이거나 select가 참이면 바로 선택한다."""
+        """연결에 성공한 보드를 목록에 추가(또는 이름 변경)한다. label이 None이면 전에 붙인 이름을 지킨다. 첫 보드이거나 select가 참이면 바로 선택한다."""
         with self._lock:
             if self.mode == DEMO:
                 raise BoardError("예시 화면에서는 보드를 추가할 수 없습니다.")

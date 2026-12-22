@@ -20,6 +20,7 @@ from pathlib import Path
 
 import repo
 from boards import NO_WINDOW, terminal_name
+from connect import Connector
 from errors import BoardError, Unreachable
 from ops import summarize
 from repo import REPO
@@ -145,7 +146,7 @@ def read_faq():
     return [{"question": question.strip(), "answer": answer.strip()} for question, _, answer in (part.partition("\n") for part in parts)]
 
 
-def make_handler(session, port, job, pages, restart):
+def make_handler(session, port, job, pages, restart, connector):
     # 시작할 때 있는 파일만 내준다. 주소를 경로로 쓰지 않아서 ui 폴더 밖은 열 수 없다
     files = {"/" + file.relative_to(UI).as_posix(): file for file in UI.rglob("*") if file.suffix in CONTENT_TYPES}
     files["/"] = files["/index.html"]
@@ -183,6 +184,8 @@ def make_handler(session, port, job, pages, restart):
                 return self.reply(200, {"app": repo.app_version(), **session.describe(), "terminal": terminal_name()})
             if self.path == "/api/update":
                 return self.reply(200, repo.find_update())
+            if self.path == "/api/connect":
+                return self.reply(200, connector.read())
             if self.path == "/api/job":
                 return self.reply(200, job.read())
             try:
@@ -219,8 +222,8 @@ def make_handler(session, port, job, pages, restart):
                 return self.update()
             if self.path == "/api/session":
                 return self.change_session()
-            if self.path == "/api/boards":
-                return self.add_board()
+            if self.path == "/api/connect":
+                return self.connect_board()
             if self.path == "/api/boards/remove":
                 return self.remove_board()
             if self.path == "/api/boards/connection":
@@ -230,6 +233,8 @@ def make_handler(session, port, job, pages, restart):
             if self.path == "/api/delete-run":
                 return self.delete_run()
             action = self.path.removeprefix("/api/do/")
+            if (action in ACTIONS or self.path == "/api/mode") and self.refuse_while_busy():
+                return
             try:
                 ops = board_ops()
                 if self.path == "/api/terminal":
@@ -258,10 +263,23 @@ def make_handler(session, port, job, pages, restart):
             started = job.start(work)
             self.reply(202 if started else 409, {"error": "" if started else "다른 작업이 진행 중입니다."})
 
+        def refuse_while_busy(self):
+            """보드를 바꾸는 일은 한 번에 하나만 한다. 막았으면 True.
+
+            화면은 409를 받으면 진행 중인 Job을 따라간다. 연결은 Job이 아니므로 423으로 답해 이유를 그대로 보여 주게 한다.
+            """
+            if job.read()["running"]:
+                self.reply(409, {"error": "보드 작업이 끝난 뒤에 할 수 있습니다."})
+            elif connector.read()["running"]:
+                self.reply(423, {"error": "보드를 연결하고 있습니다. 열려 있는 창을 마치거나 닫은 뒤에 다시 하세요."})
+            else:
+                return False
+            return True
+
         def change_session(self):
             """첫 화면, 예시, 내 보드 사이를 옮긴다. 프로그램은 그대로 돈다."""
-            if job.read()["running"]:
-                return self.reply(409, {"error": "보드 작업이 끝난 뒤에 할 수 있습니다."})
+            if self.refuse_while_busy():
+                return
             try:
                 wanted, address = self.read_body("mode", "address", optional=("address",))
                 if wanted == SETUP:
@@ -277,19 +295,19 @@ def make_handler(session, port, job, pages, restart):
             job.clear()  # 옛 보드의 끝난 작업 결과가 새 보드 새로고침 때 뜨지 않게 지운다
             self.reply(200, session.describe())
 
-        def add_board(self):
-            if job.read()["running"]:
-                return self.reply(409, {"error": "보드 작업이 끝난 뒤에 할 수 있습니다."})
+        def connect_board(self):
+            """시작만 한다. 보드는 연결에 성공하면 Connector가 목록에 넣는다."""
+            if self.refuse_while_busy():
+                return
             try:
-                address, label, select = self.read_body("address", "label", "select", optional=("label", "select"))
-                entry = session.add_board(address, label=label, select=select.lower() in ("true", "1"))
+                connector.start(*self.read_body("address", "label", optional=("label",)))
             except BoardError as error:
                 return self.reply(400, {"error": str(error)})
-            self.reply(200, {"board": entry, "session": session.describe()})
+            self.reply(202, {"error": ""})
 
         def remove_board(self):
-            if job.read()["running"]:
-                return self.reply(409, {"error": "보드 작업이 끝난 뒤에 할 수 있습니다."})
+            if self.refuse_while_busy():
+                return
             try:
                 address = self.read_body("address")[0]
                 before = session.active_key()
@@ -301,8 +319,8 @@ def make_handler(session, port, job, pages, restart):
             self.reply(200, described)
 
         def change_connection(self):
-            if job.read()["running"]:
-                return self.reply(409, {"error": "보드 작업이 끝난 뒤에 할 수 있습니다."})
+            if self.refuse_while_busy():
+                return
             try:
                 address, connected = self.read_body("address", "connected", optional=("connected",))
                 self.reply(200, session.set_connected(address, connected.lower() in ("true", "1")))
@@ -320,8 +338,8 @@ def make_handler(session, port, job, pages, restart):
                 self.reply(503 if isinstance(error, Unreachable) else 502, {"error": str(error)})
 
         def update(self):
-            if job.read()["running"]:
-                return self.reply(409, {"error": "보드 작업이 끝난 뒤에 업데이트할 수 있습니다."})
+            if self.refuse_while_busy():
+                return
             try:
                 repo.update()
             except BoardError as error:
@@ -330,8 +348,8 @@ def make_handler(session, port, job, pages, restart):
             restart()
 
         def delete_run(self):
-            if job.read()["running"]:
-                return self.reply(409, {"error": "보드 작업이 끝난 뒤에 할 수 있습니다."})
+            if self.refuse_while_busy():
+                return
             try:
                 run_id = self.read_body("run")[0]
                 result = board_ops().delete_run(run_id)
@@ -419,22 +437,22 @@ def is_already_open(url):
 
 
 def serve(session, port, show=open_window):
-    """화면을 열고, 화면이 모두 닫힐 때까지 돈다. 하던 배포가 있으면 마치고 끝난다."""
+    """화면을 열고, 화면이 모두 닫힐 때까지 돈다. 하던 배포나 연결이 있으면 마치고 끝난다."""
     url = f"http://127.0.0.1:{port}"
     if is_already_open(url):
         if not bring_to_front():
             show(url)
         return
-    job, pages, updated = Job(), OpenPages(), threading.Event()
+    job, pages, updated, connector = Job(), OpenPages(), threading.Event(), Connector(session)
     try:
-        server = Server(("127.0.0.1", port), make_handler(session, port, job, pages, updated.set))
+        server = Server(("127.0.0.1", port), make_handler(session, port, job, pages, updated.set, connector))
     except OSError as error:
         if getattr(error, "winerror", None) == 10048:
             raise BoardError(f"다른 프로그램이 포트 {port}을(를) 쓰고 있어 열 수 없습니다. 그 프로그램을 닫고 다시 열어 주세요.") from None
         raise BoardError(f"이 PC에서 화면을 열 포트를 열지 못했습니다. 잠시 뒤 다시 열어 주세요. 계속되면 PC를 다시 시작해 주세요.\n{error}") from None
 
     def close_when_unused():
-        while not updated.is_set() and not pages.all_closed() or job.read()["running"]:
+        while not updated.is_set() and not pages.all_closed() or job.read()["running"] or connector.read()["running"]:
             time.sleep(1)
         server.shutdown()
 

@@ -59,6 +59,7 @@ class SessionTest(unittest.TestCase):
         from unittest.mock import MagicMock, patch
 
         import boards
+        import connect
         import session
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -81,9 +82,15 @@ class SessionTest(unittest.TestCase):
 
         self.session = session.Session(make_board=make_board, make_demo=make_demo)
         self.job = web.Job()
+        self.looked, self.found = [], {"state": "ready", "message": "", "host": "pi", "model": "Raspberry Pi 4"}
+
+        def look(address):
+            self.looked.append(address)
+            return self.found
+        self.connector = connect.Connector(self.session, look=look, show=lambda *_: self.fail("창을 열 일이 아니다"), wait=0.01)
         self.server = web.Server(("127.0.0.1", 0), None)
         port = self.server.server_port
-        self.server.RequestHandlerClass = web.make_handler(self.session, port, self.job, web.OpenPages(), lambda: self.restarted.append(1))
+        self.server.RequestHandlerClass = web.make_handler(self.session, port, self.job, web.OpenPages(), lambda: self.restarted.append(1), self.connector)
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
@@ -161,12 +168,13 @@ class SessionTest(unittest.TestCase):
         from errors import Unreachable
         # 예시 화면에서는 서버에서도 보드 추가를 막는다
         self.request("/api/session", {"mode": "demo"})
-        self.assertEqual(self.request("/api/boards", {"address": "jetson@192.168.0.50", "label": "Orin Nano"})[0], 400)
+        self.assertEqual(self.request("/api/connect", {"address": "jetson@192.168.0.50", "label": "Orin Nano"})[0], 400)
         self.request("/api/session", {"mode": "setup"})
 
-        status, added = self.request("/api/boards", {"address": "jetson@192.168.0.50", "label": "Orin Nano"})
-        self.assertEqual((status, added["session"]["mode"], added["session"]["board_count"]), (200, "board", 1))
-        self.request("/api/boards", {"address": "pi@192.168.0.51", "label": "Pi 4"})
+        self.session.add_board("jetson@192.168.0.50", "Orin Nano")
+        added = self.request("/api/session")[1]
+        self.assertEqual((added["mode"], added["board_count"]), ("board", 1))
+        self.session.add_board("pi@192.168.0.51", "Pi 4")
 
         ops_jetson = self.session._get_or_create_ops("jetson@192.168.0.50")
         ops_jetson.board.call.return_value = {
@@ -197,7 +205,7 @@ class SessionTest(unittest.TestCase):
 
     def test_disconnected_board_is_never_contacted(self):
         address = "jetson@192.168.0.50"
-        self.request("/api/boards", {"address": address, "label": "Orin Nano"})
+        self.session.add_board(address, "Orin Nano")
         board = self.session.current()[1].board
         body = {"address": address, "connected": ""}
         self.assertEqual(self.request("/api/boards/connection", body, header=False)[0], 403)
@@ -219,11 +227,48 @@ class SessionTest(unittest.TestCase):
     def test_disconnect_survives_restart_and_adding_again_connects(self):
         import session
         address = "jetson@192.168.0.50"
-        self.request("/api/boards", {"address": address})
+        self.session.add_board(address)
         self.request("/api/boards/connection", {"address": address, "connected": ""})
         self.assertTrue(session.Session.from_settings(make_board=lambda _: None).is_paused(), "앱을 다시 켜도 해제한 채로 있다")
-        self.request("/api/boards", {"address": address})
+        self.session.add_board(address)
         self.assertFalse(self.session.is_paused())
+
+    def test_board_is_saved_only_after_it_answers(self):
+        import time
+        import store
+
+        def finished():
+            for _ in range(200):
+                state = self.request("/api/connect")[1]
+                if not state["running"]:
+                    return state
+                time.sleep(0.01)
+        self.assertEqual(self.request("/api/connect", {"address": "me@192.168.0.11"}, header=False)[0], 403)
+        self.assertEqual(self.request("/api/connect", {"address": "-oProxyCommand=x"})[0], 400)
+        self.assertEqual(self.looked, [])
+
+        ready, self.found = self.found, {"state": "failed", "message": "꺼져 있습니다", "host": "", "model": ""}
+        self.assertEqual(self.request("/api/connect", {"address": "me@192.168.0.11"})[0], 202)
+        self.assertEqual((finished()["message"], store.load_boards()), ("꺼져 있습니다", []))
+
+        self.found = ready
+        self.request("/api/connect", {"address": "me@192.168.0.11", "label": "내 파이"})
+        self.assertEqual(finished()["state"], "done")
+        self.assertEqual(self.request("/api/session")[1]["label"], "내 파이")
+        self.request("/api/connect", {"address": "me@192.168.0.11"})
+        finished()
+        self.assertEqual(store.load_boards(), [{"address": "me@192.168.0.11", "label": "내 파이"}], "다시 연결해도 이름을 지우지 않는다")
+
+    def test_nothing_else_moves_while_connecting(self):
+        with self.connector._lock:
+            self.connector._state["running"] = True
+        for path, body in (("/api/update", {}), ("/api/session", {"mode": "demo"}), ("/api/connect", {"address": "me@192.168.0.11"}),
+                           ("/api/boards/remove", {"address": "a@b"}), ("/api/boards/connection", {"address": "a@b"}),
+                           ("/api/delete-run", {"run": "1"}), ("/api/mode", {"mode": "25W", "password": "x"}), ("/api/do/deploy", {"commit": "a"}),
+                           ("/api/do/rollback", {}), ("/api/do/start", {}), ("/api/do/stop", {})):
+            status, answer = self.request(path, body)
+            self.assertEqual(status, 423, f"{path}: 409면 화면이 없는 작업을 따라가느라 이유를 보여 주지 않는다")
+            self.assertIn("연결", answer["error"])
 
     def test_unknown_or_demo_board_cannot_be_disconnected(self):
         self.assertEqual(self.request("/api/boards/connection", {"address": "a@192.168.0.9", "connected": ""})[0], 400)

@@ -1,5 +1,6 @@
 // 상태를 한곳에 들고, 바뀌면 화면들을 다시 그린다. 파일별 역할은 README.md에 있다.
 import * as api from "./api.js";
+import { connect, follow as followConnect } from "./connect.js";
 import * as connection from "./connection.js";
 import { $, appLabel, commitText } from "./parts.js";
 import * as askScreen from "./screens/ask.js";
@@ -247,6 +248,40 @@ async function changeMode(mode, password) {
   refreshBoard();  // 점검 결과도 새 모드로
 }
 
+/** 준비 마치기. 새 창에서 보드 비밀번호를 넣는 동안 보드에 묻지 않고 기다린다. */
+async function prepareBoard() {
+  if (app.busy) return;
+  const say = text => drawJob({ running: true, steps: [text] });
+  app.busy = true;
+  draw();
+  try {
+    const result = await connect(app.session.address, "", say);
+    drawJob({ running: false, ok: result.state === "done", message: result.state === "done" ? "준비를 마쳤습니다." : result.message });
+  } catch (error) {
+    drawJob({ running: false, ok: false, message: error.message || "준비하지 못했습니다." });
+  }
+  app.busy = false;
+  await refresh();
+  refreshBoard();
+}
+
+/** 연결하는 중에 화면을 새로 고쳤으면 끝날 때까지 이어서 보여 준다. */
+async function resumeConnect() {
+  const now = await api.loadConnect();
+  if (!now.running) return;
+  app.busy = true;
+  draw();
+  try {
+    const result = await followConnect(text => drawJob({ running: true, steps: [text] }));
+    drawJob({ running: false, ok: result.state === "done", message: result.message });
+  } finally {
+    app.busy = false;
+  }
+  await refresh();  // 첫 화면이었으면 새 보드로 넘어간다
+  refreshBoard();
+  if (location.hash === "#boards") boardsScreen.refresh();
+}
+
 /** 첫 화면, 예시, 내 보드 사이를 옮겼다. 옛 보드의 값은 버리고 새 보드로 다시 읽는다. */
 function sessionChanged(session, targetHash = "#status") {
   sessionVersion += 1;
@@ -263,6 +298,8 @@ function sessionChanged(session, targetHash = "#status") {
 
 // --- 시작 ---
 
+let keepNotice = false;  // 앱이 스스로 화면을 옮기면서 띄운 안내는 그 한 번만 남긴다
+
 // 개발용으로 켠 창을 구분한다. 정식 앱(8091)의 제목은 그대로 둔다. web.py가 그 제목으로 열린 창을 찾는다
 if (location.port !== "8091") document.title += " (Dev)";
 
@@ -274,6 +311,7 @@ boardsScreen.listen({
     if (changed) sessionChanged(session, session.mode === "setup" ? "" : "#boards");
     else { app.session = session; header.draw(app); settingsScreen.load(); }
   },
+  onNotice: message => drawJob({ running: false, ok: false, message }),
 });
 $("trouble-connection").addEventListener("click", async () => {
   $("trouble-connection").disabled = true;
@@ -285,17 +323,23 @@ $("trouble-connection").addEventListener("click", async () => {
     $("trouble-connection").disabled = false;
   }
 });
-boardScreen.listen({ onMode: changeMode, onRecheck: refreshBoard });
+boardScreen.listen({ onMode: changeMode, onRecheck: refreshBoard, onPrepare: prepareBoard });
 runScreen.listen({ onAgain: openRun, onAsk: () => askScreen.open(app.openedRun), onDelete: deleteOpenedRun });
 askScreen.listen();
 measureScreen.listen(() => api.openLab().catch(refresh));
 header.listen(sessionChanged);
-setupScreen.listen(sessionChanged);
+setupScreen.listen((session, notice) => {
+  if (!notice) return sessionChanged(session);
+  keepNotice = location.hash !== "#board";
+  sessionChanged(session, "#board");  // 남은 일과 '준비 마치기'가 있는 화면
+  drawJob({ running: false, ok: false, message: notice });
+});
 helpScreen.listen(() => app);
 settingsScreen.listen(() => app, sessionChanged);
 updateBanner.listen(() => { if (!app.busy) refresh(); });  // 배포할 버전도 새로 받은 main으로
 addEventListener("hashchange", () => {
-  if (!app.busy) $("job").hidden = true;  // 끝난 일의 결과를 다른 화면까지 끌고 가지 않는다
+  if (!app.busy && !keepNotice) $("job").hidden = true;  // 끝난 일의 결과를 다른 화면까지 끌고 가지 않는다
+  keepNotice = false;
   showScreen();
   if (location.hash === "#boards") boardsScreen.refresh();
   openRun();
@@ -313,7 +357,7 @@ app.connection = api.stayConnected();  // 들고 있지 않으면 브라우저�
 api.loadSession().then(session => {
   app.session = session;
   if (!location.hash && session.mode !== "setup") location.hash = "#boards";
-  follow();  // 새로 고쳐도 진행 중인 작업을 이어서 보여 준다
+  follow().then(resumeConnect).catch(() => {});  // 새로 고쳐도 진행 중인 작업을 이어서 보여 준다
   refreshBoard();
   if (location.hash === "#boards") boardsScreen.refresh();
 }, () => follow());
