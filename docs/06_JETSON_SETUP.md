@@ -159,6 +159,43 @@ journalctl --list-boots                               # 다음 재부팅 뒤 두
 mkdir -p ~/robot/shared/models && cp ~/bench/models/yolo26n_fp16.engine ~/robot/shared/models/
 ```
 
+## 11. ROS 2 Humble 설치 (`ros-base`)
+
+JetPack 6.2.1은 Ubuntu 22.04(Jammy)라 공식 LTS인 **ROS 2 Humble**을 그대로 설치합니다. GUI가 없는 보드이므로 가벼운 `ros-base`만 깝니다. SSH가 끊겨도 설치가 멈추지 않게 `tmux` 안에서 실행하는 것을 권합니다.
+
+```bash
+df -h / && free -h && locale                     # 여유 공간(3GB 이상)과 UTF-8 확인
+sudo apt update && sudo apt install -y software-properties-common curl
+sudo add-apt-repository -y universe
+
+BASE="https://github.com/ros-infrastructure/ros-apt-source"
+VER=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$BASE/releases/latest")
+VER=${VER##*/}
+curl -fL -o /tmp/ros2.deb "$BASE/releases/download/$VER/ros2-apt-source_${VER}.jammy_all.deb"
+sudo dpkg -i /tmp/ros2.deb
+
+sudo apt update
+sudo apt install -y ros-humble-ros-base ros-humble-demo-nodes-cpp ros-humble-demo-nodes-py
+```
+
+- **주의**: 공식 문서에 있는 `sudo apt upgrade`는 실행하지 않습니다. JetPack의 CUDA·TensorRT·numpy 패키지가 함께 바뀔 수 있습니다(2026-12-18 기준 609개 보류).
+- 확인 (C++ `talker` → Python `listener` 토픽 통신):
+
+```bash
+source /opt/ros/humble/setup.bash
+ros2 run demo_nodes_cpp talker &
+ros2 run demo_nodes_py listener &
+sleep 3 && ros2 topic list
+pkill -f demo_nodes_cpp && pkill -f demo_nodes_py
+```
+
+- 시험 중 `kill $!`만으로 노드가 정리되지 않는 경우가 있어(2026-12-18: `kill`이 `No such process`를 낸 뒤에도 출력이 계속됨, 정확한 원인 미확인) 시험 후에는 `pkill`로 정리합니다. 실제 운영은 `systemd`나 `ros2 launch`로 띄웁니다.
+- 2026-12-18 실측 (Jetson Orin Nano Super, 추론 서비스 멈춤 상태):
+  - 디스크 증가: `22G → 23G` (1 GB 미만, 33G 여유)
+  - 메모리(`free -h`): 설치 전 `used 1.5Gi / available 5.7Gi` → `talker`+`listener` 실행 중 `used 1.6Gi / available 5.6Gi` (**0.1 GiB 안팎**, `free -h` 반올림 해상도, Swap `0B`)
+  - `talker` → `listener` 로그 출력 시각 차이: `2~4`번 표본 3개 기준 약 `1.7 ~ 3.1 ms` (연결 직후 첫 메시지 1번은 약 `29 ms`, 정밀 지연 측정 아님)
+  - EdgeDeck **보드 환경 → 다시 확인**에서 `ROS 2: Humble` 자동 감지 확인
+
 ## 확인 버튼
 
 2, 6, 7, 8단계의 확인을 한 번에 합니다. 읽기만 하고 보드 설정은 바꾸지 않습니다. 노트북의 저장소 폴더에서:
