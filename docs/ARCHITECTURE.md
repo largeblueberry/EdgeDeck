@@ -82,6 +82,7 @@ EdgeDeck은 터미널을 쓰지 않는 사람이 노트북에서 Jetson·라즈�
 
 ## 아직 남긴 것
 
+- **실험실은 보드 종류에 따라 다른 코드로 잽니다.** Jetson은 `tools/bench/bench.py`(TensorRT, GPU), 라즈베리파이는 `bench_cpu.py`(ONNX Runtime, CPU)입니다. 간격, 부하, 통계는 같은 코드를 씁니다.
 - **실험실(`tools/bench_app`)은 tkinter 창입니다.** 웹 화면으로 옮기면 Python 전체 대신 작은 Python을 넣을 수 있습니다. 이 구조 위에서 옮깁니다. 지금은 `boards`, `store`, `paths`를 함께 씁니다.
 - **배포는 systemd 서비스 하나(`robot-infer.service`)를 전제로 합니다.** ROS 2 노드 여러 개와 colcon 빌드는 첫 ROS 2 노드를 보드에 올릴 때 실제 모양을 보고 정합니다. 그때 보드 쪽 실행 방식이 두 번째 인터페이스가 됩니다.
 - **여러 보드는 목록 전환형입니다.** 보드 현황(Grid)에서 `board_side.py brief`로 각 보드의 가벼운 연결·실행 상태만 병렬로 보고, 카드를 누르면 선택한 보드의 기존 상세 화면(보드 환경·상태·실행 기록)을 그대로 재활용합니다. 보드마다 다른 폴더를 배포하는 기능은 보드별 역할이 정해진 뒤 추가합니다.

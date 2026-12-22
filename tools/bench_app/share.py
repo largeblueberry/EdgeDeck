@@ -5,13 +5,13 @@ from html import escape
 import paths  # 실험실(app.py)이 tools/ops를 경로에 넣는다
 
 COLUMNS = [
-    ("date", "날짜"), ("mode", "전원 모드"), ("condition", "조건"), ("model", "모델"), ("seconds", "시간"),
+    ("date", "날짜"), ("board", "보드"), ("mode", "전원 모드"), ("condition", "조건"), ("model", "모델"), ("seconds", "시간"),
     ("mean", "평균 지연 (ms)"), ("p99", "p99 지연 (ms)"), ("max", "최대 지연 (ms)"), ("fps", "FPS"),
-    ("skipped", "놓친 프레임"), ("clock", "GPU 클럭 (MHz)"), ("power", "전력 (W)"), ("temp", "온도 (°C)"),
-    ("overcurrent", "과전류 횟수"),
+    ("skipped", "놓친 프레임"), ("clock", "클럭 (MHz)"), ("power", "전력 (W)"), ("temp", "온도 (°C)"),
+    ("slowed", "속도를 낮춘 이유"),
 ]
 TIMELINE = [("from_s", "시작 (초)"), ("mean_ms", "평균 지연 (ms)"), ("p99_ms", "p99 지연 (ms)"),
-            ("temp_c_max", "최고 온도 (°C)"), ("gpu_mhz_mean", "GPU 클럭 (MHz)"), ("power_w_mean", "전력 (W)")]
+            ("temp_c_max", "최고 온도 (°C)"), ("clock", "클럭 (MHz)"), ("power_w_mean", "전력 (W)")]
 
 PAGE = """<!DOCTYPE html>
 <html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -35,6 +35,9 @@ th, td {{ border-bottom: 1px solid #dedede; padding: 8px 12px; text-align: left;
 {timelines}
 <h2>읽는 법</h2><ul>
 <li>무작위 입력으로 모델 추론만 잰 값이다. 카메라, 전처리, 후처리는 빠져 있어 실제 작업은 더 느리다.</li>
+<li>Jetson은 GPU(TensorRT), 라즈베리파이는 CPU(ONNX Runtime)로 돌린다. 클럭도 각각 GPU와 CPU의 값이다.</li>
+<li>모델 이름이 같아도 입력 크기가 다르면 속도를 바로 비교할 수 없다.</li>
+<li>"다른 일 N%"는 재기 전부터 다른 프로그램이 CPU를 쓰고 있었다는 뜻이다. 그만큼 느리게 나올 수 있다.</li>
 <li>p99는 100번 중 99번이 이보다 빨랐다는 뜻이다.</li>
 <li>"안 잼"은 0이 아니라 기록하지 않았다는 뜻이다.</li>
 </ul>
@@ -61,12 +64,12 @@ def _table(columns, rows):
 
 def make_page(results, title, memo):
     timelines = "".join(
-        f"<details><summary>{escape(r['date'])} · {escape(r['mode'])} · {escape(r['condition'])}: 30초마다의 변화</summary>"
+        f"<details><summary>{escape(r['date'])} · {escape(r['board'])} · {escape(r['model'])} · {escape(r['condition'])}: 30초마다의 변화</summary>"
         f"<div class='scroll'>{_table(TIMELINE, r['timeline'])}</div></details>"
         for r in results if len(r["timeline"]) > 1
     )
     now = datetime.now()
-    filename = f"jetson-report-{now:%Y%m%d-%H%M%S}.html"
+    filename = f"edgedeck-report-{now:%Y%m%d-%H%M%S}.html"
     page = PAGE.format(filename=filename,
         title=escape(title), created=now.strftime("%Y-%m-%d %H:%M"), table=_table(COLUMNS, results),
         memo=f"<p>{escape(memo).replace(chr(10), '<br>')}</p>" if memo else "",  # 여러 줄 설명의 줄바꿈을 지킨다
@@ -101,7 +104,7 @@ DONE = '<!DOCTYPE html><meta charset="utf-8"><p style="font:16px sans-serif;padd
 WAIT_SECONDS = 15 * 60  # 탭을 닫아 버려도 이만큼 지나면 기다리기를 그만둔다
 
 
-def ask_in_browser(results, open_url, title="Jetson Orin Nano 추론 측정"):
+def ask_in_browser(results, open_url, title="추론 속도 측정"):
     """브라우저에 입력 화면을 띄우고, 만든 페이지의 경로를 돌려준다. 취소하거나 시간이 지나면 None.
 
     오래 기다리므로 화면 스레드가 아닌 곳에서 부른다. 이 PC 안(127.0.0.1)에서만 열리고,

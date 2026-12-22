@@ -25,8 +25,6 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from inference import Inference  # 저장소의 robot/inference.py. bench.ps1이 함께 복사한다
-
 TRTEXEC = "/usr/src/tensorrt/bin/trtexec"
 OC_COUNTERS = "hwmon*/oc*_event_cnt"  # 과전류 때문에 속도를 제한한 횟수. 부팅하면 0부터 다시 센다
 GPU_CLOCK = Path("/sys/class/devfreq/17000000.gpu/cur_freq")
@@ -185,15 +183,17 @@ def to_timeline(runs, samples, start, end, step=30):
                 "mean_ms": round(sum(latencies) / len(latencies), 2),
                 "p99_ms": round(percentile(latencies, 0.99), 2),
                 "temp_c_max": max(sample["temp_c"] for sample in board),
-                "gpu_mhz_mean": round(mean(board, "gpu_mhz")),
-                "power_w_mean": round(mean(board, "power_w"), 2),
                 "cpu_pct": round(mean(board, "cpu_pct")),
+                **{f"{key}_mean": round(mean(board, key), digits)  # 보드마다 읽을 수 있는 값이 다르다
+                   for key, digits in (("gpu_mhz", None), ("cpu_mhz", None), ("power_w", 2)) if key in board[0]},
             })
         begin = stop
     return rows
 
 
 def measure_paced(engine, seconds, fps, cpu_load):
+    from inference import Inference  # 저장소의 robot/inference.py. bench.ps1이 함께 복사한다. bench_cpu.py는 쓰지 않는다
+
     overcurrent = read_overcurrent()
     with Monitor() as monitor:
         time.sleep(3)

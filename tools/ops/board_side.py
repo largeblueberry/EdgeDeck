@@ -101,7 +101,7 @@ def is_running():
 
 
 def is_measuring():
-    return subprocess.run(["pgrep", "-f", "[b]ench.py models/"], stdout=subprocess.DEVNULL).returncode == 0
+    return subprocess.run(["pgrep", "-f", r"[b]ench\.py models/|[b]ench_cpu\.py run"], stdout=subprocess.DEVNULL).returncode == 0
 
 
 def power_modes():

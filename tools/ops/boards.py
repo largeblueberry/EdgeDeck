@@ -21,7 +21,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # 검은 창이 뜨지 �
 NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8"]
 SSH_TRIES = 3
-FIND_BENCH = "-f '[b]ench.py models/'"  # [b]처럼 쓰면 pgrep이 자기 자신을 찾지 않는다
+FIND_BENCH = r"-f '[b]ench\.py models/|[b]ench_cpu\.py run'"  # [b]처럼 쓰면 pgrep이 자기 자신을 찾지 않는다
 
 
 class Board(ABC):
@@ -124,7 +124,7 @@ class SshBoard(Board):
 
     def text(self, command, stdin=None, timeout=30):
         """명령의 출력(글자)과 오류 출력을 합쳐 (종료 코드, 출력, 오류)로."""
-        result = self.ssh(command, stdin.encode() if stdin is not None else None, timeout)
+        result = self.ssh(command, stdin.encode() if isinstance(stdin, str) else stdin, timeout)
         return result.returncode, result.stdout.decode("utf-8", "replace"), result.stderr.decode("utf-8", "replace")
 
     def _script(self, script, arguments, timeout):

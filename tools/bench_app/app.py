@@ -1,6 +1,6 @@
-"""명령어 없이 Jetson 실험을 하는 노트북용 앱.
+"""명령어 없이 보드의 추론 속도를 재는 노트북용 앱. Jetson(GPU)과 라즈베리파이(CPU)를 잰다.
 
-전원 모드 바꾸기, 측정, 결과 비교, 공유용 웹 페이지 만들기를 한다.
+전원 모드 바꾸기(Jetson), 측정, 결과 비교, 공유용 웹 페이지 만들기를 한다.
 오래 걸리는 일은 다른 스레드에서 하고, 화면은 tkinter가 도는 스레드에서만 바꾼다 (Android의 UI 스레드와 같다).
 """
 import ctypes
@@ -22,16 +22,23 @@ import measure  # noqa: E402
 import share  # noqa: E402
 
 # 이름: (목표 FPS, CPU 코어, 설명). FPS 0은 쉬지 않고 돌린다는 뜻
-PRESETS = {
+JETSON_PRESETS = {
     "최대 속도": (0, 0, "쉬지 않고 추론한다. 모델이나 전원 모드의 최대 속도를 비교할 때"),
     "카메라처럼 30 FPS": (30, 0, "1초에 30번만 추론한다. 실제로 쓸 때의 지연을 볼 때"),
     "30 FPS + CPU 4코어": (30, 4, "다른 작업이 CPU를 함께 쓰는 상황을 흉내 낸다"),
     "최악 조건": (0, 6, "GPU와 CPU를 모두 채운다. 열과 과전류를 볼 때. 10분을 권한다"),
 }
+# 라즈베리파이 4에서 yolo26n 320x320은 한 번에 약 0.1초(2026-12-22 측정)라 30 FPS는 어떤 조건에서도 못 따라간다
+CPU_PRESETS = {
+    "최대 속도": (0, 0, "쉬지 않고 추론한다. 모델끼리 속도를 비교할 때"),
+    "5 FPS": (5, 0, "1초에 5번만 추론한다. 놓치지 않고 따라가는지, 덜 뜨거운지 볼 때"),
+    "5 FPS + CPU 2코어": (5, 2, "센서 읽기나 통신이 CPU를 함께 쓰는 상황을 흉내 낸다"),
+    "최악 조건": (0, 4, "CPU를 모두 채운다. 열 때문에 느려지는지 볼 때. 10분을 권한다"),
+}
 DURATIONS = {"30초": 30, "1분": 60, "10분": 600}
-TABLE = [("date", "날짜", 125), ("mode", "전원 모드", 105), ("condition", "조건", 160), ("model", "모델", 105), ("seconds", "시간", 55),
-         ("mean", "평균 ms", 70), ("p99", "p99 ms", 70), ("max", "최대 ms", 70), ("fps", "FPS", 50),
-         ("clock", "GPU MHz", 75), ("power", "전력 W", 65), ("temp", "온도 °C", 80), ("overcurrent", "과전류", 60)]
+TABLE = [("date", "날짜", 125), ("board", "보드", 110), ("mode", "전원 모드", 105), ("condition", "조건", 160), ("model", "모델", 195), ("seconds", "시간", 55),
+         ("mean", "평균 ms", 70), ("p99", "p99 ms", 70), ("max", "최대 ms", 70), ("fps", "FPS", 50), ("slowed", "속도를 낮춘 이유", 125),
+         ("clock", "클럭 MHz", 75), ("power", "전력 W", 65), ("temp", "온도 °C", 80)]
 STATUS_EVERY_MS = 20_000
 # Jetson Ops(tools/ops/ui/style.css)의 밝은 화면과 같은 색. 흰 바탕, 먹색이 주색, 색은 상태에만 쓴다
 PAGE, RAIL, TEXT, DIM, LINE, ACCENT, TRACK = "#ffffff", "#f7f7f7", "#1a1a1a", "#5c5c5c", "#dedede", "#1f1f1f", "#e4e4e4"
@@ -42,7 +49,7 @@ FONT = "맑은 고딕"
 class App(tk.Tk):
     def __init__(self):
         super().__init__()
-        self.title("Jetson 실험실")
+        self.title("EdgeDeck 실험실")
         self.scale = self.winfo_fpixels("1i") / 96  # 윈도우 화면 배율. 픽셀로 적는 크기에 곱한다
         width = min(self._px(1120), self.winfo_screenwidth() - 40)
         height = min(self._px(760), self.winfo_screenheight() - 120)
@@ -50,10 +57,13 @@ class App(tk.Tk):
         self.minsize(min(self._px(900), width), min(self._px(600), height))
         self.messages = queue.Queue()  # 다른 스레드가 화면에 시킬 일
         self.address = measure.load_address()
+        self.jetson = None  # 아직 어떤 보드인지 모른다. 연결되면 정해진다
         self.working = False  # 모드 변경이나 측정 중
         self.measuring = False
         self.stopping = False
         self.checking = False
+        self.ready = False
+        self.models_of = None  # 모델 목록을 읽은 보드
         self._build()
         self._show_results()
         self.protocol("WM_DELETE_WINDOW", self._close)
@@ -104,8 +114,10 @@ class App(tk.Tk):
         top.pack(fill="x")
         ttk.Button(top, text="보드 주소", command=self._ask_address).pack(side="right")
         self.mode_buttons = {}
+        self.mode_box = ttk.Frame(top)  # Jetson에만 있다
+        self.mode_box.pack(side="right")
         for mode in reversed(measure.POWER_MODES):
-            button = ttk.Button(top, text=f"{mode}로 바꾸기", command=lambda m=mode: self._change_mode(m), state="disabled")
+            button = ttk.Button(self.mode_box, text=f"{mode}로 바꾸기", command=lambda m=mode: self._change_mode(m), state="disabled")
             button.pack(side="right", padx=(0, 8))
             self.mode_buttons[mode] = button
         self.status = ttk.Label(top, text="확인하는 중", style="Big.TLabel")  # 좁으면 버튼 대신 이 글자가 잘리게 마지막에 놓는다
@@ -113,12 +125,16 @@ class App(tk.Tk):
 
         run = ttk.LabelFrame(page, text="실험", padding=12)
         run.pack(fill="x", pady=12)
-        self.preset = tk.StringVar(value="카메라처럼 30 FPS")
-        for row, (name, (_, _, description)) in enumerate(PRESETS.items()):
-            ttk.Radiobutton(run, text=name, value=name, variable=self.preset).grid(row=row, column=0, sticky="w", pady=2)
-            ttk.Label(run, text=description, style="Dim.TLabel").grid(row=row, column=1, sticky="w", padx=16)
+        self.preset = tk.StringVar()
+        self.preset_box = ttk.Frame(run)
+        self.preset_box.grid(row=0, column=0, columnspan=2, sticky="ew")
+        self.model_box = ttk.Frame(run)  # 라즈베리파이에서만. 보드에 있는 모델 중에서 고른다
+        self.model_box.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(8, 0))
+        ttk.Label(self.model_box, text="모델").pack(side="left")
+        self.model = ttk.Combobox(self.model_box, state="readonly", width=70)
+        self.model.pack(side="left", padx=8)
         controls = ttk.Frame(run)
-        controls.grid(row=len(PRESETS), column=0, columnspan=2, sticky="ew", pady=(12, 0))
+        controls.grid(row=2, column=0, columnspan=2, sticky="ew", pady=(12, 0))
         run.columnconfigure(1, weight=1)
         ttk.Label(controls, text="시간").pack(side="left")
         self.duration = ttk.Combobox(controls, values=list(DURATIONS), state="readonly", width=6)
@@ -131,7 +147,9 @@ class App(tk.Tk):
         self.progress = ttk.Progressbar(controls, length=self._px(260))
         self.progress.pack(side="left", padx=8)
         self.message = ttk.Label(run, text="")
-        self.message.grid(row=len(PRESETS) + 1, column=0, columnspan=2, sticky="w", pady=(8, 0))
+        self.message.grid(row=3, column=0, columnspan=2, sticky="w", pady=(8, 0))
+
+        self._show_kind(True)
 
         bottom = ttk.LabelFrame(page, text="결과 (여러 개를 고르려면 Ctrl을 누르고 클릭)", padding=12)
         bottom.pack(fill="both", expand=True)
@@ -149,6 +167,22 @@ class App(tk.Tk):
         bar.pack(side="right", fill="y")
         across.pack(side="bottom", fill="x")
         self.table.pack(fill="both", expand=True)
+
+    def _show_kind(self, jetson):
+        """보드 종류에 맞는 조건과 모델 고르기를 보여 준다."""
+        self.presets = JETSON_PRESETS if jetson else CPU_PRESETS
+        for old in self.preset_box.winfo_children():
+            old.destroy()
+        for row, (name, (_, _, description)) in enumerate(self.presets.items()):
+            ttk.Radiobutton(self.preset_box, text=name, value=name, variable=self.preset).grid(row=row, column=0, sticky="w", pady=2)
+            ttk.Label(self.preset_box, text=description, style="Dim.TLabel").grid(row=row, column=1, sticky="w", padx=16)
+        self.preset.set("카메라처럼 30 FPS" if jetson else "최대 속도")
+        if jetson:
+            self.model_box.grid_remove()
+            self.mode_box.pack(side="right", before=self.status)
+        else:
+            self.mode_box.pack_forget()
+            self.model_box.grid()
 
     # --- 다른 스레드와 주고받기 ---
 
@@ -185,26 +219,54 @@ class App(tk.Tk):
             return
         self.checking = True
         address = self.address
-        self._in_background(lambda: measure.read_status(address), self._show_status)
+        self._in_background(lambda: measure.read_status(address), lambda status, error: self._show_status(address, status, error))
 
-    def _show_status(self, status, error):
+    def _show_status(self, address, status, error):
         self.checking = False
         if self.working:
             return
+        if address != self.address:  # 묻는 동안 보드를 바꿨다
+            return self._check_status()
         if error:
             self.status.configure(text="연결 안 됨", foreground=BAD)
             self.message.configure(text=str(error).splitlines()[0])
             self._enable(False)
             return
-        self.status.configure(foreground=TEXT, text=f"{status['mode']}   {status['temp_c']:.0f} °C" + ("   다른 측정이 도는 중" if status["busy"] else ""))
+        if status["jetson"] != self.jetson:
+            self.jetson = status["jetson"]
+            self._show_kind(self.jetson)
+        facts = [status["board"], status["mode"], "" if status["temp_c"] is None else f"{status['temp_c']:.0f} °C", "다른 측정이 도는 중" if status["busy"] else ""]
+        self.status.configure(foreground=TEXT, text="   ".join(fact for fact in facts if fact))
         if self.message.cget("text").startswith("보드"):
             self.message.configure(text="")
         self._enable(not status["busy"], status["mode"])
+        if not self.jetson and self.models_of != address:
+            self._find_models(address)
 
     def _enable(self, ready, mode=None):
-        self.start_button.configure(state="normal" if ready else "disabled")
+        self.ready = ready
+        self.start_button.configure(state="normal" if ready and (self.jetson or self.model["values"]) else "disabled")
         for name, button in self.mode_buttons.items():
             button.configure(state="normal" if ready and name != mode else "disabled")
+
+    def _find_models(self, address):
+        self.models_of = address
+        self.model.configure(values=[])
+        self.model.set("찾는 중")
+        self.start_button.configure(state="disabled")
+
+        def done(names, error):
+            if address != self.address:
+                return
+            self.model.configure(values=names or [])
+            self.model.set(names[0] if names else "")
+            if error:
+                self.models_of = None  # 다음 확인 때 다시 찾는다
+            elif not names:
+                self.message.configure(text="보드에서 ONNX 모델(.onnx)을 찾지 못했습니다. 보드의 홈에 models 폴더를 만들어 넣은 뒤 이 창을 다시 여세요.")
+            if not self.working:
+                self._enable(self.ready)
+        self._in_background(lambda: measure.find_models(address), done)
 
     def _ask_address(self):
         if self.working:
@@ -243,7 +305,9 @@ class App(tk.Tk):
     # --- 측정 ---
 
     def _start(self):
-        fps, cpu, _ = PRESETS[self.preset.get()]
+        fps, cpu, _ = self.presets[self.preset.get()]
+        jetson = self.jetson
+        model = measure.MODEL if jetson else self.model.get()
         seconds = DURATIONS[self.duration.get()]
         self.working = self.measuring = True
         self.stopping = False
@@ -258,10 +322,7 @@ class App(tk.Tk):
             # 다른 사람이 그 사이 시작했을 수 있으므로 시작 직전에 다시 본다
             if measure.read_status(address)["busy"]:
                 raise measure.BoardError("보드에서 이미 다른 측정이 돌고 있습니다.")
-            process = measure.start_bench(address, fps, cpu, seconds)
-            output = process.communicate()[0]
-            if process.returncode != 0:
-                raise measure.BoardError(output.strip()[-800:] or "측정에 실패했습니다.")
+            measure.run_bench(address, jetson, model, fps, cpu, seconds)
         self._in_background(work, self._finished)
         self._tick()
 
@@ -293,11 +354,21 @@ class App(tk.Tk):
             self.message.configure(text="실패")
             messagebox.showerror("측정", str(error), parent=self)
         else:
-            self.message.configure(text="끝났습니다. 맨 위가 이번 결과입니다")
             self._show_results()
+            self.message.configure(text="끝났습니다. 맨 위가 이번 결과입니다" + self._warn(next(iter(self.results.values()), {})))
             first = self.table.get_children()[:1]
             self.table.selection_set(first)
         self._check_status()
+
+    def _warn(self, result):
+        """이번 값을 그대로 믿으면 안 되는 이유."""
+        text = ""
+        if result.get("busy_before"):
+            text += f"\n재기 전부터 다른 프로그램이 CPU를 {result['busy_before']}% 쓰고 있어 느리게 나왔을 수 있습니다. 보드에서 VS Code나 자동으로 시작하는 프로그램이 돌고 있는지 보세요"
+        if result.get("slowed") not in (None, "없음", measure.NOT_MEASURED):
+            text += f"\n재는 동안 보드가 스스로 속도를 낮췄습니다 ({result['slowed']}). 식힌 뒤 다시 재면 더 빠를 수 있습니다" if "발열" in result["slowed"] else \
+                f"\n재는 동안 보드가 스스로 속도를 낮췄습니다 ({result['slowed']}). 전원 어댑터와 케이블을 확인하세요"
+        return text
 
     # --- 결과 ---
 
