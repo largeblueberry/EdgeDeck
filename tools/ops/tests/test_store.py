@@ -103,5 +103,29 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(store.load_boards(), [])
 
 
+class DevDataTest(unittest.TestCase):
+    def test_dev_app_never_changes_the_real_settings(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("launch", str(Path(__file__).resolve().parent.parent / "launch.pyw"))
+        launch = importlib.util.module_from_spec(importlib.util.spec_from_loader("launch", loader))
+        loader.exec_module(launch)
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"LOCALAPPDATA": folder}):
+            os.environ.pop(paths.DATA_ENV, None)
+            launch.separate_dev_data(launch.PORT)
+            self.assertNotIn(paths.DATA_ENV, os.environ, "정식 앱은 그대로다")
+            store.save_board("me@192.168.0.10", "정식")
+            real = paths.settings().read_text(encoding="utf-8")
+
+            launch.separate_dev_data(8093)
+            self.assertEqual(store.load_address(), "me@192.168.0.10", "처음에는 보드 목록을 가져온다")
+            store.save_board("dev@192.168.0.11", "시험")
+            os.environ.pop(paths.DATA_ENV)
+            self.assertEqual(paths.settings().read_text(encoding="utf-8"), real)
+
+            launch.separate_dev_data(8093)
+            self.assertEqual(store.load_address(), "dev@192.168.0.11", "다음에 켜도 시험용 설정을 덮어쓰지 않는다")
+
+
 if __name__ == "__main__":
     unittest.main()

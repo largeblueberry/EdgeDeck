@@ -263,6 +263,9 @@ function sessionChanged(session, targetHash = "#status") {
 
 // --- 시작 ---
 
+// 개발용으로 켠 창을 구분한다. 정식 앱(8091)의 제목은 그대로 둔다. web.py가 그 제목으로 열린 창을 찾는다
+if (location.port !== "8091") document.title += " (Dev)";
+
 statusScreen.listen(act);
 boardsScreen.listen({
   onSelect: session => sessionChanged(session, "#board"),  // 카드를 누르면 기존 보드 환경 상세 화면을 재활용한다

@@ -55,7 +55,7 @@ git clone https://github.com/largeblueberry/EdgeDeck.git
 cd EdgeDeck
 python tools\ops\demo.py            # 보드 없이 예시 화면 (포트 8092). crash, offline도 있습니다
 python tools\ops\ops.py web --port 8093  # 정식 앱(8091)과 별도로 현재 브랜치 바로 확인
-powershell -ExecutionPolicy Bypass -File tools\ops\install_dev.ps1  # 바탕 화면에 'EdgeDeck (Dev)' 아이콘(포트 8093) 추가
+powershell -ExecutionPolicy Bypass -File tools\ops\install_dev.ps1  # 바탕 화면에 'EdgeDeck (Dev)' 아이콘(포트 8093) 추가. 설정은 정식 앱과 따로 저장
 powershell -ExecutionPolicy Bypass -File tools\ops\install.ps1      # 저장소 기준으로 정식 'EdgeDeck' 아이콘 덮어쓰기
 ```
 
