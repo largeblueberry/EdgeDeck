@@ -1,10 +1,9 @@
 # EdgeDeck
 
-자율주행·엣지 AI 보드(Jetson, 라즈베리파이 등 Linux 보드)의 원클릭 배포·관측 도구 **EdgeDeck**과, Jetson Orin Nano 환경 검증 작업 공간입니다.
+**EdgeDeck**은 터미널 없이 Jetson과 라즈베리파이 같은 Linux 보드에 코드를 배포하고, 상태를 보고, 멈춘 이유를 찾는 Windows 앱입니다. 보드의 추론 속도를 재는 실험실과 실제로 잰 기록도 들어 있습니다.
 
 - 보드: Jetson Orin Nano Super 개발 키트 (JetPack 6.2.1 / L4T 36.4.4)
 - 함께 쓸 수 있는 것: 라즈베리파이 4 같은 Linux 보드, USB로 연결한 MCU ([어디까지 되는지](tools/ops/README.md#jetson이-아닌-보드))
-- 로봇·센서: 미확정
 
 ## 지금 방향 (2026-12-17)
 
