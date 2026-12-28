@@ -48,7 +48,7 @@ export function drawDeleting(deleting) {
   }
 }
 
-/** run은 실행 목록의 한 줄, report는 전체를 분석한 결과. 추론 전에 끝난 실행은 report가 없다. */
+/** run은 실행 목록의 한 줄, report는 전체를 분석한 결과. 추론 전에 끝났거나 추론이 아닌 프로그램이면 report가 없다. */
 export function draw(run, report) {
   shown = run;
   loaded = true;
@@ -63,7 +63,7 @@ export function draw(run, report) {
   const parts = report?.ending ? broken(run, report, about) : report
     ? [heading(report.title, report.level === "idle" ? "" : report.level), ...(report.detail ? [line(report.detail)] : []), line(about, "dim"),
       panel("속도", speedChart(report)), panel("눈여겨볼 때", moments(report)), panel("기록에 없는 것", missing(report))]
-    : [heading("추론을 시작하기 전에 끝났습니다"), line(about, "dim")];
+    : [heading(run.fps ? "추론을 시작하기 전에 끝났습니다" : "속도 기록이 없는 실행입니다"), line(about, "dim")];
   if (!report?.ending) parts.push(panel(run.live ? "지금" : "멈춘 이유", ending(run, report)));
   if (report) parts.push(panel("전체 요약", facts(report)));
   $("run-report").replaceChildren(...parts);

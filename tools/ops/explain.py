@@ -146,7 +146,9 @@ def explain_health(run, older=(), jetson=True):
     def add(name, ok, value, meaning="", meter=None):
         checks.append({"name": name, "ok": ok, "value": value, "meaning": meaning, "meter": meter})
 
-    if run["samples"] < MIN_SAMPLES:
+    if not run["fps"]:  # 목표 속도를 적지 않은 프로그램은 추론이 아니다. 센서 수집이나 서버의 속도는 판단할 수 없다
+        add("신호", True, "정상", "최근 3초 안에 기록이 왔습니다.")
+    elif run["samples"] < MIN_SAMPLES:
         add("속도", None, f"재는 중입니다 ({run['samples']}/{MIN_SAMPLES}장)")
     else:
         missed, window = run["recent_skipped"], f"최근 {run['window_seconds']:.0f}초 동안"
@@ -168,7 +170,7 @@ def explain_health(run, older=(), jetson=True):
         add("메모리", enough, f"{run['mem_free_mb'] / 1024:.1f} GB 남음",
             "" if enough else "더 줄면 시스템이 프로그램을 강제로 끌 수 있습니다.")
     previous = next((other["release"] for other in older if other["release"] not in (None, run["release"])), None)
-    if previous and run["samples"] >= MIN_SAMPLES:
+    if previous and run["fps"] and run["samples"] >= MIN_SAMPLES:
         name = f"이전 버전({previous[:7]})과 비교"
         best = fastest_comparable(run, [other for other in older if other["release"] == previous], jetson)
         if not best:
@@ -210,6 +212,9 @@ def explain_state(status):
             return result("bad", "배포에 실패했고, 되돌아갈 버전이 없습니다", *explain_reason(last["reason"]))
         return result("idle", "아직 배포한 버전이 없습니다", "", "최신 커밋을 배포하세요.")
     if status["running"]:
+        if status.get("unreadable"):  # 이전 실행을 지금 실행으로 착각하지 않게 먼저 본다
+            return result("bad", "돌고 있지만 기록을 읽을 수 없습니다", f"기록의 형식이 다릅니다. 원문: {status['unreadable']}",
+                          "기록을 event_log.py로 남기는지 확인하세요. 멈추기와 되돌리기는 쓸 수 있습니다.")
         silent = run["silent_seconds"] if run else None
         if silent is None or silent > 3 or run["last_event"] in ("stop", "error"):
             if status["running_seconds"] < STARTING_SECONDS:
@@ -221,8 +226,14 @@ def explain_state(status):
         return result("ok", "정상으로 돌고 있습니다", health=health)
     if last and not last["ok"]:
         if last["restored"]:
+            if last["action"] == "rollback":
+                return result("idle", "되돌리기에 실패해 원래 버전으로 돌아왔고, 멈춰 있습니다", "되돌리기 전에도 멈춰 있었습니다.", "필요하면 다시 시작하세요.")
             return result("idle", "배포에 실패해 이전 버전으로 돌아왔고, 멈춰 있습니다", "배포하기 전에도 멈춰 있었습니다.", "필요하면 다시 시작하세요.")
         return result("bad", "시작하지 못해 멈춰 있습니다", *explain_reason(last["reason"]))
+    if status.get("unreadable"):  # runs[0]은 그 이전 실행이다. 그 실행이 끝난 이유를 지금 멈춘 이유로 보여 주지 않는다
+        pressed = last and last["action"] == "stop"
+        return result("idle" if pressed else "bad", "멈춰 있고, 마지막 기록을 읽을 수 없습니다", f"왜 멈췄는지 알 수 없습니다. 원문: {status['unreadable']}",
+                      "기록을 event_log.py로 남기는지 확인하세요.")
     if not run:
         return result("idle", "멈춰 있습니다", "", "필요하면 다시 시작하세요.")
     ended = explain_run(run, history)

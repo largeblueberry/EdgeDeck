@@ -212,6 +212,8 @@ def start_and_check(commit):
         for folder in set(LOGS.iterdir()) - known:
             file = next(folder.glob("*.jsonl"), None)  # 이름은 프로그램마다 다르다
             ok, reason = judge(parse_lines(file.read_text(encoding="utf-8")), commit) if file else (None, None)
+            if ok and not (running and is_running()):  # 기록을 읽는 사이에 꺼졌을 수도 있어 한 번 더 본다
+                return last_words()  # 정상 신호는 남겼지만 이미 꺼졌다
             if ok is not None:
                 return reason
         if not running:
@@ -239,8 +241,8 @@ def activate(action, commit, mode=None, versions=None, app=None):
     restored = None
     if reason:
         systemctl("stop", UNIT)
-        if action == "deploy" and before and before != commit:
-            # 배포 전 상태로 돌린다. 멈춰 있었다면 멈춘 채로 둔다
+        if action in ("deploy", "rollback") and before and before != commit:
+            # 누르기 전 상태로 돌린다. 멈춰 있었다면 멈춘 채로 둔다
             if was_running:
                 restored = before if start_and_check(before) is None else None
                 if not restored:
@@ -396,10 +398,12 @@ def collect_facts(file, boot_now):
     if not head or not events:
         return None
     first, last = head[0], events[-1]
-    warmup = [event["skipped"] for event in head if event["event"] == "alive" and event["mono"] - first["mono"] <= WARMUP_SECONDS]
+    # 추론이 아닌 프로그램은 frame을 남기지 않고, alive에 frames와 skipped가 없을 수 있다
+    warmup = [event.get("skipped", 0) for event in head if event["event"] == "alive" and event["mono"] - first["mono"] <= WARMUP_SECONDS]
     frames = [event for event in events if event["event"] == "frame"]
     alive = [event for event in events if event["event"] == "alive"]
-    latencies = sorted(event["latency_ms"] for event in frames)
+    skipped = [event.get("skipped", 0) for event in alive] or [0]
+    latencies = sorted(event["latency_ms"] for event in frames if "latency_ms" in event)
     clocks = [event["gpu_mhz"] for event in alive if "gpu_mhz" in event]
     system = read_system_log(first.get("invocation"))
     window = frames[-1]["mono"] - frames[0]["mono"] if len(frames) > 1 else 0
@@ -407,12 +411,12 @@ def collect_facts(file, boot_now):
         "run": last["run"], "release": first.get("release"), "fps": first.get("fps"), "power_mode": first.get("power_mode"),
         "boot": last["boot"], "started_ts": first["ts"], "last_ts": last["ts"], "last_mono": last["mono"],
         "seconds": round(last["mono"] - first["mono"], 1), "last_event": last["event"], "reason": last.get("reason"),
-        "frames": alive[-1]["frames"] if alive else len(frames), "skipped": alive[-1]["skipped"] if alive else 0,
-        "skipped_after_warmup": alive[-1]["skipped"] - max(warmup, default=0) if alive else 0,
+        "frames": alive[-1].get("frames", len(frames)) if alive else len(frames), "skipped": skipped[-1],
+        "skipped_after_warmup": skipped[-1] - max(warmup, default=0) if alive else 0,
         # 아래는 모두 마지막 약 45초의 값이다
         "samples": len(latencies), "window_seconds": round(window, 1),
         "fps_actual": round((len(frames) - 1) / window, 2) if window else None,
-        "recent_skipped": alive[-1]["skipped"] - alive[0]["skipped"] if alive else 0,
+        "recent_skipped": skipped[-1] - skipped[0],
         "mean_ms": round(sum(latencies) / len(latencies), 2) if latencies else None,
         "p99_ms": latencies[int(len(latencies) * 0.99)] if latencies else None,
         "temp_c": max((event["temp_c"] for event in alive if "temp_c" in event), default=None),
@@ -439,38 +443,46 @@ def read_facts(file, boot_now):
 
 
 def read_runs():
-    """최근 실행을 새것부터 돌려준다. 지금 도는 실행은 저장해 둔 것을 쓰지 않도록 따로 다룬다."""
+    """(최근 실행들 새것부터, 가장 최근 기록을 읽지 못한 이유 또는 None). 지금 도는 실행은 저장해 둔 것을 쓰지 않도록 따로 다룬다.
+
+    형식이 다른 기록 하나 때문에 상태 전체가 안 열리면 도는 프로그램을 멈출 수도 없다. 읽지 못한 실행만 뺀다.
+    """
     boot_now, running = BOOT_ID.read_text().split("-")[0], is_running()
     files = sorted(LOGS.glob("*/*.jsonl"), key=lambda file: file.stat().st_mtime, reverse=True)
-    runs = []
+    runs, unreadable = [], None
     for index, file in enumerate(files[:SHOW_RUNS]):
-        facts = collect_facts(file, boot_now) if running and index == 0 else read_facts(file, boot_now)
+        try:
+            facts = collect_facts(file, boot_now) if running and index == 0 else read_facts(file, boot_now)
+        except (KeyError, TypeError, ValueError, AttributeError) as error:
+            if index == 0:
+                unreadable = f"{type(error).__name__}: {error}"
+            continue
         if facts:
             facts["same_boot"] = facts["boot"] == boot_now
             facts["silent_seconds"] = round(time.monotonic() - facts["last_mono"], 1) if facts["same_boot"] else None
             runs.append(facts)
-    return runs
+    return runs, unreadable
 
 
 def brief():
     """보드 현황 카드 한 장에 필요한 상태. 끝난 실행은 저장된 facts.json을 읽어 가볍고, 상세와 판정이 완전히 같다."""
     state, running = service_state(), is_running()
     since = int(state.get("ActiveEnterTimestampMonotonic") or 0) / 1e6
-    history = read_history()
+    history, (runs, unreadable) = read_history(), read_runs()
     return {"current": current_version(), "running": running,
             "running_seconds": round(time.monotonic() - since, 1) if running else None,
             "jetson": Path("/etc/nv_tegra_release").exists(),
-            "runs": read_runs(),
+            "runs": runs, "unreadable": unreadable,
             "history": [{key: value for key, value in entry.items() if key != "versions"} for entry in history[-10:]]}
 
 
 def status():
     state, running = service_state(), is_running()
     since = int(state.get("ActiveEnterTimestampMonotonic") or 0) / 1e6
-    runs, history = read_runs(), read_history()
+    (runs, unreadable), history = read_runs(), read_history()
     return {"current": current_version(), "running": running, "power_mode": power_mode(), "power_modes": list(power_modes()), "jetson": Path("/etc/nv_tegra_release").exists(), "result": state.get("Result"),
             "running_seconds": round(time.monotonic() - since, 1) if running else None,
-            "rollback_to": rollback_target(), "runs": runs,
+            "rollback_to": rollback_target(), "runs": runs, "unreadable": unreadable,
             "history": [{key: value for key, value in entry.items() if key != "versions"} for entry in history[-20:]],
             "apps": deployed_apps(history)}
 

@@ -269,6 +269,142 @@ class OtherBoardTest(unittest.TestCase):
             self.assertEqual(check["ok"], expected, (temp, jetson))
 
 
+class PlainProgramTest(unittest.TestCase):
+    """센서 수집이나 서버처럼 추론이 아닌 프로그램. README의 조건만 지키면 상태를 볼 수 있어야 한다."""
+
+    def setUp(self):
+        import tempfile
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.logs, boot = Path(folder.name) / "logs", Path(folder.name) / "boot_id"
+        self.logs.mkdir()
+        boot.write_text("cd1a5eb9-1111")
+        for name, value in (("LOGS", self.logs), ("BOOT_ID", boot), ("read_system_log", lambda _: []), ("is_running", lambda: True),
+                            ("service_state", dict), ("read_history", list), ("current_version", lambda: A)):
+            patcher = patch.object(board_side, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = patch.object(board_side.time, "monotonic", lambda: 21.0)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def write(self, name, start, rest, age=0, common=None):
+        import json
+        import os
+        (self.logs / name).mkdir()
+        file = self.logs / name / "sensor.jsonl"
+        common = {"run": name, "boot": "cd1a5eb9"} if common is None else common
+        lines = [{"event": "start", "release": A, "mono": 0.0, "ts": 1000.0, **start}, *rest]
+        file.write_text("".join(json.dumps({**common, **line}) + "\n" for line in lines), encoding="utf-8")
+        os.utime(file, (2000 - age, 2000 - age))
+        return file
+
+    def alive(self, **fields):
+        return [{"event": "alive", "mono": float(t), "ts": 1000.0 + t, **fields} for t in range(1, 21)]
+
+    def state(self):
+        return explain_state({**board_side.brief(), "running_seconds": 60})
+
+    def test_start_and_alive_are_enough(self):
+        file = self.write("a", {}, self.alive())
+        self.assertEqual(judge(parse_lines(file.read_text(encoding="utf-8")), A), (True, None))
+        state = self.state()
+        self.assertEqual((state["level"], [check["name"] for check in state["health"]]), ("ok", ["신호"]))
+
+    def test_frames_without_target_speed(self):
+        self.write("a", {}, [{"event": "frame", "mono": t / 30, "ts": 1000 + t / 30, "latency_ms": 5.0} for t in range(1, 500)] + self.alive(frames=1, skipped=0))
+        self.assertEqual(self.state()["level"], "ok")
+
+    def test_inference_that_has_not_started_is_still_measuring(self):
+        self.write("a", {"fps": 30}, self.alive(frames=0, skipped=0))
+        self.assertIn("재는 중", self.state()["health"][0]["value"])
+
+    def test_broken_old_log_is_left_out(self):
+        self.write("old", {}, self.alive(), age=100, common={})
+        self.write("new", {}, self.alive())
+        runs, unreadable = board_side.read_runs()
+        self.assertEqual(([run["run"] for run in runs], unreadable), (["new"], None))
+
+    def test_broken_latest_log_is_not_confused_with_the_run_before(self):
+        self.write("old", {}, self.alive(), age=100)
+        self.write("new", {}, self.alive(), common={})
+        state = self.state()
+        self.assertEqual((state["level"], state["title"]), ("bad", "돌고 있지만 기록을 읽을 수 없습니다"))
+
+    def test_stopped_with_a_broken_latest_log_does_not_blame_the_run_before(self):
+        self.write("old", {}, [*self.alive(), {"event": "error", "mono": 21.0, "ts": 1021.0, "reason": "예전 오류"}], age=100)
+        self.write("new", {}, self.alive(), common={})
+        found = {**board_side.brief(), "running": False}
+        for history, level in (([], "bad"), ([entry("stop", A, A)], "idle")):
+            state = explain_state({**found, "history": history})
+            self.assertEqual((state["level"], state["title"]), (level, "멈춰 있고, 마지막 기록을 읽을 수 없습니다"))
+            self.assertNotIn("예전 오류", state["detail"])
+
+    def test_run_before_a_broken_log_is_not_shown_as_running(self):
+        fake = MagicMock(spec=boards.Board)
+        fake.demo = False
+        for unreadable, expected in (("KeyError: 'run'", (False, False)), (None, (True, True))):
+            fake.call.return_value = {**status(history=[], runs=[run(run="a")]), "unreadable": unreadable, "rollback_to": None, "power_mode": None, "power_modes": []}
+            with patch.multiple(ops, latest=lambda: None, describe=lambda commit: {"commit": commit}, is_trial=lambda _: False):
+                first = ops.Ops(fake).read_state()["runs"][0]
+            self.assertEqual((first["live"], first["latest"]), expected)
+
+
+class ActivateTest(unittest.TestCase):
+    """버전을 바꾸다 실패하면 누르기 전으로 돌아온다. 배포든 되돌리기든 같다."""
+
+    def activate(self, action, target, running=True, broken=(A,)):
+        import tempfile
+        now = {"version": B, "running": running}
+
+        def start(commit):
+            now.update(version=commit, running=commit not in broken)
+            return "켜지지 않음" if commit in broken else None
+        with tempfile.TemporaryDirectory() as folder:
+            for version in (A, B):
+                (Path(folder) / version).mkdir()
+            with patch.multiple(board_side, RELEASES=Path(folder), is_measuring=lambda: False, current_version=lambda: now["version"],
+                                is_running=lambda: now["running"], start_and_check=start, point_to=lambda commit: now.update(version=commit),
+                                systemctl=lambda *_: now.update(running=False), remove_old_releases=lambda: None,
+                                record=lambda action, commit, before, **rest: {"action": action, "commit": commit, "before": before, **rest}):
+                return board_side.activate(action, target), now
+
+    def test_failure_returns_to_the_running_version(self):
+        for action in ("deploy", "rollback"):
+            result, now = self.activate(action, A)
+            self.assertEqual((result["ok"], result["restored"], now), (False, B, {"version": B, "running": True}), action)
+        self.assertIn("원래 버전", ops.summarize(result))
+
+    def test_stopped_program_stays_stopped(self):
+        result, now = self.activate("rollback", A, running=False)
+        self.assertEqual((result["restored"], now), (B, {"version": B, "running": False}))
+        failed = entry("rollback", A, B, ok=False, reason="x", restored=B)
+        self.assertIn("되돌리기에 실패", explain_state(status(running=False, current=B, history=[failed]))["title"])
+
+    def test_failed_rollback_does_not_drop_the_restored_version(self):
+        history = [entry("deploy", A), entry("deploy", B, A), entry("rollback", A, B, ok=False, restored=B)]
+        self.assertEqual(good_versions(history), [A, B])
+
+    def test_program_that_died_after_its_signals_is_not_a_success(self):
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            logs = Path(folder)
+
+            def systemctl(command, *_):
+                if command == "start":
+                    (logs / "new").mkdir()
+                    (logs / "new" / "n.jsonl").write_text("".join(json.dumps(line) + "\n" for line in (
+                        {"event": "start", "release": A}, {"event": "alive"}, {"event": "alive"})), encoding="utf-8")
+                return MagicMock(returncode=0)
+            for running, expected in (([False], "기록 없이 끝남"), ([True, False], "기록 없이 끝남"), ([True, True], None)):
+                with patch.multiple(board_side, LOGS=logs, systemctl=systemctl, point_to=lambda _: None, is_running=MagicMock(side_effect=running), last_words=lambda: "기록 없이 끝남"):
+                    self.assertEqual(board_side.start_and_check(A), expected)
+                for file in (logs / "new").iterdir():
+                    file.unlink()
+                (logs / "new").rmdir()
+
+
 class ActTest(unittest.TestCase):
     def test_only_what_the_person_saw_is_deployed(self):
         target = {"commit": B, "subject": "방금 합친 것"}

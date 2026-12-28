@@ -51,6 +51,11 @@ class Session:
         with self._lock:
             return self.mode, self.ops
 
+    def snapshot(self):
+        """(mode, Ops 또는 None, 주소)를 한 번에. 따로 읽으면 그사이 다른 창이 보드를 바꿀 수 있다."""
+        with self._lock:
+            return self.mode, self.ops, self._active_key
+
     def active_key(self):
         with self._lock:
             return self._active_key
@@ -75,13 +80,12 @@ class Session:
                     "label": demo_list.get(active_key, ""), "board_count": len(demo_list), "paused": False}
         saved = store.load_boards()
         entry = next((item for item in saved if item["address"] == active_key), None)
-        return {"mode": mode, "board": ops.board.name if ops else "", "address": store.load_address(),
+        return {"mode": mode, "board": ops.board.name if ops else "", "address": active_key or store.load_address(),
                 "label": entry["label"] if entry else "", "board_count": len(saved), "paused": bool(entry and entry.get("paused"))}
 
-    def is_paused(self):
-        """지금 보드의 연결을 사용자가 해제해 두었나. 해제한 보드에는 접속하지 않는다."""
-        with self._lock:
-            mode, address = self.mode, self._active_key
+    def is_paused(self, seen=None):
+        """지금 보드(또는 snapshot으로 받아 둔 seen)의 연결을 사용자가 해제해 두었나. 해제한 보드에는 접속하지 않는다."""
+        mode, _, address = seen or self.snapshot()
         return mode == BOARD and bool((store.find_board(address) or {}).get("paused"))
 
     def set_connected(self, address, connected):
@@ -184,6 +188,10 @@ class Session:
             except BoardError as error:
                 return {"address": address, "label": label, "active": item["active"], "reachable": False,
                         "level": "bad", "summary": "연결 안 됨", "detail": str(error),
+                        "current": None, "running": False, "jetson": None, "demo": mode == DEMO}
+            except Exception as error:  # 보드 하나의 예상 못 한 답 때문에 다른 보드까지 안 보이면 안 된다
+                return {"address": address, "label": label, "active": item["active"], "reachable": True,
+                        "level": "bad", "summary": "상태를 읽지 못했습니다", "detail": f"{type(error).__name__}: {error}",
                         "current": None, "running": False, "jetson": None, "demo": mode == DEMO}
 
         with ThreadPoolExecutor(max_workers=min(8, len(boards))) as pool:

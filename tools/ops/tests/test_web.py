@@ -96,12 +96,15 @@ class SessionTest(unittest.TestCase):
         self.addCleanup(self.server.shutdown)
         self.base = f"http://127.0.0.1:{port}"
 
-    def request(self, path, body=None, header=True):
+    def request(self, path, body=None, header=True, board=None):
+        """board는 이 창이 보고 있는 보드. 적지 않으면 지금 보드를 보고 있는 창이다."""
         import json
         import urllib.error
+        import urllib.parse
         import urllib.request
         data = None if body is None else json.dumps(body).encode()
-        request = urllib.request.Request(self.base + path, data, {"X-Ops": "1"} if header else {}, method="GET" if body is None else "POST")
+        headers = {"X-Board": urllib.parse.quote(board or self.session.active_key(), safe=""), **({"X-Ops": "1"} if header else {})}
+        request = urllib.request.Request(self.base + path, data, headers, method="GET" if body is None else "POST")
         try:
             with urllib.request.urlopen(request) as response:
                 return response.status, json.load(response)
@@ -223,6 +226,58 @@ class SessionTest(unittest.TestCase):
         self.assertFalse(self.request("/api/boards/connection", {"address": address, "connected": True})[1]["paused"], "참/거짓 값으로 보내도 된다")
         board.check_camera.return_value = {"cameras": [], "steps": []}
         self.assertEqual(self.request("/api/camera", {}), (200, {"cameras": [], "steps": []}))
+
+    def test_window_showing_another_board_cannot_touch_this_one(self):
+        """창 1은 A를 보는 중인데 창 2가 B를 골랐다. 창 1의 멈추기가 B를 멈추면 안 된다."""
+        a, b = "jetson@192.168.0.50", "pi@192.168.0.51"
+        self.request("/api/session", {"mode": "board", "address": a})
+        self.request("/api/session", {"mode": "board", "address": b})
+        board = self.session.current()[1].board
+        for path, sent in (("/api/state", None), ("/api/board", None), ("/api/run/1", None), ("/api/ask/1", None),
+                           ("/api/do/stop", {}), ("/api/do/start", {}), ("/api/do/rollback", {}), ("/api/do/deploy", {"commit": "a"}),
+                           ("/api/mode", {"mode": "25W", "password": "x"}), ("/api/delete-run", {"run": "1"}), ("/api/camera", {}),
+                           ("/api/terminal", {}), ("/api/editor", {}), ("/api/open-lab", {}), ("/api/ask", {"tool": "x", "run": "1", "text": "x"})):
+            status, answer = self.request(path, sent, board=a)
+            self.assertEqual((status, answer.get("moved")), (412, True), f"{path}: 409면 화면이 이유를 보여 주지 않는다")
+        self.assertEqual(board.method_calls, [], "보고 있지 않은 보드에는 아무것도 하지 않는다")
+        self.assertFalse(self.job.read()["running"])
+
+        board.call.return_value = {"action": "stop", "commit": "a" * 10, "ok": True}
+        self.assertEqual(self.request("/api/do/stop", {}, board=b)[0], 202, "보고 있는 보드는 멈춘다")
+
+    def test_action_without_a_board_is_refused(self):
+        import urllib.error
+        import urllib.request
+        self.request("/api/session", {"mode": "demo"})
+        with self.assertRaises(urllib.error.HTTPError) as caught:
+            urllib.request.urlopen(urllib.request.Request(self.base + "/api/do/stop", b"{}", {"X-Ops": "1"}))
+        self.assertEqual(caught.exception.code, 412)
+        caught.exception.close()
+
+    def test_one_strange_board_does_not_hide_the_others(self):
+        self.session.add_board("a@192.168.0.50", "이상한 보드")
+        self.session.add_board("b@192.168.0.51", "멀쩡한 보드")
+        self.session._get_or_create_ops("a@192.168.0.50").board.call.return_value = {"current": "a"}
+        self.session._get_or_create_ops("b@192.168.0.51").board.call.return_value = {"current": None, "running": False, "runs": [], "history": []}
+        status, grid = self.request("/api/boards")
+        self.assertEqual((status, [(card["level"], card["summary"]) for card in grid["boards"]]),
+                         (200, [("bad", "상태를 읽지 못했습니다"), ("idle", "아직 배포한 버전이 없습니다")]))
+        with patch("sys.stderr"):
+            self.assertEqual(self.request("/api/state")[0], 500, "답 없이 끊으면 화면은 앱이 꺼진 줄 안다")
+
+    def test_window_closed_while_answering_is_not_an_error(self):
+        """새로 고치면 답하던 연결이 끊긴다. 오류로 적거나 끊긴 연결에 다시 답하지 않는다."""
+        self.session.add_board("a@192.168.0.50")
+        replies = []
+
+        def closed(handler, status, *_):
+            replies.append(status)
+            raise ConnectionAbortedError
+        with patch.object(self.server.RequestHandlerClass, "reply", closed), patch.object(web.traceback, "print_exc") as printed, \
+                patch("ops.Ops.read_state", return_value={}), self.assertRaises(OSError):
+            self.request("/api/state")
+        self.assertEqual(replies, [200])
+        printed.assert_not_called()
 
     def test_disconnect_survives_restart_and_adding_again_connects(self):
         import session

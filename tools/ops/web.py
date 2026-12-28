@@ -13,10 +13,12 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 import urllib.request
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import unquote
 
 import repo
 from boards import NO_WINDOW, terminal_name
@@ -68,12 +70,27 @@ class Server(PatientBind, ThreadingHTTPServer):
             super().handle_error(request, client_address)
 
 
-class NoBoard(BoardError):
-    """첫 화면에서는 보드가 없다. 화면은 이 답(409, setup)을 받으면 첫 화면을 보여 준다."""
+class NotNow(BoardError):
+    """보드에 묻기 전에 거절한다. 화면은 flag를 보고 무엇을 보여 줄지 정한다."""
+    status, flag = 409, ""
 
 
-class Paused(BoardError):
-    """사용자가 연결을 해제한 보드다. 화면은 이 답(409, paused)을 받으면 '다시 연결'을 보여 준다."""
+class NoBoard(NotNow):
+    """첫 화면에서는 보드가 없다. 화면은 첫 화면을 보여 준다."""
+    flag = "setup"
+
+
+class Paused(NotNow):
+    """사용자가 연결을 해제한 보드다. 화면은 '다시 연결'을 보여 준다."""
+    flag = "paused"
+
+
+class OtherBoard(NotNow):
+    """다른 창에서 보드를 바꿨다. 보고 있지 않은 보드를 멈추거나 바꾸지 않는다.
+
+    409는 화면이 "다른 작업이 진행 중"으로 알고 이유를 보여 주지 않아서 412로 답한다.
+    """
+    status, flag = 412, "moved"
 
 
 class OpenPages:
@@ -153,11 +170,19 @@ def make_handler(session, port, job, pages, restart, connector):
     started_at = time.time_ns()  # 업데이트한 화면이 예전 프로그램과 새 프로그램을 구분한다
     allowed_hosts = (f"127.0.0.1:{port}", f"localhost:{port}")
 
-    def board_ops():
-        _, ops = session.current()
+    def board_ops(headers, required=True):
+        """지금 보드의 Ops. 보드에 접속하는 요청은 모두 여기를 지난다.
+
+        X-Board는 그 창이 보고 있는 보드의 주소다. required가 아니면(읽기) 없어도 된다. 기록 내려받기 링크는 머리글을 붙일 수 없다.
+        """
+        seen = session.snapshot()
+        _, ops, address = seen
         if ops is None:
             raise NoBoard("아직 보드를 고르지 않았습니다.")
-        if session.is_paused():  # 보드에 접속하는 요청은 모두 여기를 지난다
+        wanted = headers.get("X-Board")
+        if wanted is None and required or wanted is not None and unquote(wanted) != address:
+            raise OtherBoard("다른 창에서 보드를 바꿔서 실행하지 않았습니다. 지금 보드를 확인하고 다시 누르세요.")
+        if session.is_paused(seen):
             raise Paused("연결을 해제한 보드입니다. '다시 연결'을 누르면 접속합니다.")
         return ops
 
@@ -190,34 +215,32 @@ def make_handler(session, port, job, pages, restart, connector):
                 return self.reply(200, job.read())
             try:
                 if self.path == "/api/state":
-                    return self.reply(200, board_ops().read_state())
+                    return self.reply(200, board_ops(self.headers, required=False).read_state())
                 if self.path == "/api/board":
-                    return self.reply(200, board_ops().read_board())
+                    return self.reply(200, board_ops(self.headers, required=False).read_board())
                 if self.path.startswith("/api/ask/"):
-                    return self.reply(200, board_ops().prepare_question(self.path.removeprefix("/api/ask/")))
+                    return self.reply(200, board_ops(self.headers, required=False).prepare_question(self.path.removeprefix("/api/ask/")))
                 if self.path.startswith("/api/run/"):
-                    return self.reply(200, {"report": board_ops().read_run(self.path.removeprefix("/api/run/"))})
+                    return self.reply(200, {"report": board_ops(self.headers, required=False).read_run(self.path.removeprefix("/api/run/"))})
                 if self.path.startswith("/api/log/"):
                     run = self.path.removeprefix("/api/log/")
-                    return self.reply(200, board_ops().read_log(run), "application/gzip", f"{run}.jsonl.gz")
-            except NoBoard as error:
-                return self.reply(409, {"error": str(error), "setup": True})
-            except Paused as error:
-                return self.reply(409, {"error": str(error), "paused": True})
+                    return self.reply(200, board_ops(self.headers, required=False).read_log(run), "application/gzip", f"{run}.jsonl.gz")
+            except NotNow as error:
+                return self.reply(error.status, {"error": str(error), error.flag: True})
             except BoardError as error:
                 missing = self.path.startswith("/api/log/")
                 return self.reply(503 if isinstance(error, Unreachable) else 404 if missing else 502, {"error": str(error)})
+            except ConnectionError:  # 답하는 사이에 화면을 새로 고치거나 닫았다. Server.handle_error가 조용히 넘긴다
+                raise
+            except Exception as error:  # 답하지 않고 끊으면 화면은 앱이 꺼진 줄 안다
+                traceback.print_exc()
+                return self.reply(500, {"error": f"보드의 답을 처리하지 못했습니다. {type(error).__name__}: {error}"})
             self.reply(404, {"error": "없는 주소"})
 
         def do_POST(self):
             # 다른 웹사이트가 이 화면 몰래 배포를 누르지 못하게 한다. 다른 사이트는 X-Ops 머리글을 붙여 보낼 수 없다
             if self.headers.get("Host") not in allowed_hosts or self.headers.get("X-Ops") != "1":
                 return self.reply(403, {"error": "허용하지 않은 요청"})
-            if self.path == "/api/open-lab":
-                if session.is_paused():
-                    return self.reply(409, {"error": "연결을 해제한 보드입니다.", "paused": True})
-                subprocess.Popen([sys.executable, str(LAB)], cwd=LAB.parent, creationflags=NO_WINDOW)
-                return self.reply(202, {"error": ""})
             if self.path == "/api/update":
                 return self.update()
             if self.path == "/api/session":
@@ -236,7 +259,10 @@ def make_handler(session, port, job, pages, restart, connector):
             if (action in ACTIONS or self.path == "/api/mode") and self.refuse_while_busy():
                 return
             try:
-                ops = board_ops()
+                ops = board_ops(self.headers)
+                if self.path == "/api/open-lab":  # 실험실은 저장된 보드를 잰다. 다른 창에서 바꿨으면 열지 않는다
+                    subprocess.Popen([sys.executable, str(LAB)], cwd=LAB.parent, creationflags=NO_WINDOW)
+                    return self.reply(202, {"error": ""})
                 if self.path == "/api/terminal":
                     ops.open_terminal()
                     return self.reply(202, {"error": ""})
@@ -249,14 +275,12 @@ def make_handler(session, port, job, pages, restart, connector):
                 if self.path == "/api/mode":
                     mode, password = self.read_body("mode", "password")
                 seen = self.read_body("commit")[0] if action == "deploy" else None
-            except NoBoard as error:
-                return self.reply(409, {"error": str(error), "setup": True})
-            except Paused as error:
-                return self.reply(409, {"error": str(error), "paused": True})
+            except NotNow as error:
+                return self.reply(error.status, {"error": str(error), error.flag: True})
             except BoardError as error:
                 return self.reply(400, {"error": str(error)})
             except OSError as error:
-                return self.reply(500, {"error": f"{'VS Code를' if self.path == '/api/editor' else '터미널을'} 열지 못했습니다: {error}"})
+                return self.reply(500, {"error": f"{ {'/api/editor': 'VS Code를', '/api/open-lab': '실험실을'}.get(self.path, '터미널을') } 열지 못했습니다: {error}"})
             if self.path == "/api/mode":
                 work = lambda say: ops.change_mode(mode, password, say)
             elif action in ACTIONS:
@@ -332,11 +356,9 @@ def make_handler(session, port, job, pages, restart, connector):
 
         def check_camera(self):
             try:
-                self.reply(200, board_ops().check_camera())
-            except NoBoard as error:
-                self.reply(409, {"error": str(error), "setup": True})
-            except Paused as error:
-                self.reply(409, {"error": str(error), "paused": True})
+                self.reply(200, board_ops(self.headers).check_camera())
+            except NotNow as error:
+                self.reply(error.status, {"error": str(error), error.flag: True})
             except BoardError as error:
                 self.reply(503 if isinstance(error, Unreachable) else 502, {"error": str(error)})
 
@@ -355,11 +377,9 @@ def make_handler(session, port, job, pages, restart, connector):
                 return
             try:
                 run_id = self.read_body("run")[0]
-                result = board_ops().delete_run(run_id)
-            except NoBoard as error:
-                return self.reply(409, {"error": str(error), "setup": True})
-            except Paused as error:
-                return self.reply(409, {"error": str(error), "paused": True})
+                result = board_ops(self.headers).delete_run(run_id)
+            except NotNow as error:
+                return self.reply(error.status, {"error": str(error), error.flag: True})
             except Unreachable as error:
                 return self.reply(503, {"error": str(error)})
             except BoardError as error:

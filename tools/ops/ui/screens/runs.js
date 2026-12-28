@@ -41,7 +41,7 @@ function runRow(run) {
 
 function actionRow(entry) {
   const failed = entry.ok ? [] : [
-    line(entry.restored ? `이전 버전 ${entry.restored.slice(0, 7)}(으)로 돌아왔습니다.` : "프로그램을 멈췄습니다."),
+    line(entry.restored ? `${entry.action === "rollback" ? "원래" : "이전"} 버전 ${entry.restored.slice(0, 7)}(으)로 돌아왔습니다.` : "프로그램을 멈췄습니다."),
     line(`${entry.meaning} ${entry.todo}`), line("원문: " + entry.reason, "small dim"),
   ];
   return row(entry.ts, line(`${DONE[entry.action]} ${entry.ok ? "성공" : "실패"}`, "title" + (entry.ok ? "" : " bad")),
