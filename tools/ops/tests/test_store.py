@@ -76,6 +76,18 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(store.load_boards(), [{"address": "me@192.168.0.10", "label": ""}])
         self.assertEqual(store.load_address(), "me@192.168.0.10")
 
+    def test_disconnected_board_stays_in_the_list(self):
+        store.save_board("dev@192.168.0.50", "Orin Nano")
+        store.save_board("pi@192.168.0.51", "Pi 4", activate=False)
+        store.set_paused("dev@192.168.0.50", True)
+        store.save_board("dev@192.168.0.50", "새 이름")  # 이름을 바꾸거나 다시 골라도 해제한 채로 둔다
+        self.assertEqual(store.load_boards(), [{"address": "dev@192.168.0.50", "label": "새 이름", "paused": True},
+                                               {"address": "pi@192.168.0.51", "label": "Pi 4"}])
+        store.set_paused("dev@192.168.0.50", False)
+        self.assertNotIn("paused", store.find_board("dev@192.168.0.50"))
+        with self.assertRaises(store.BoardError):
+            store.set_paused("none@192.168.0.52", True)
+
     def test_multiple_boards_add_preserve_label_and_remove(self):
         store.save_board("dev@192.168.0.50", "Orin Nano")
         store.save_board("pi@192.168.0.51", "라즈베리파이", activate=False)
@@ -89,6 +101,30 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(store.remove_board("pi@192.168.0.51"), "dev@192.168.0.50")
         self.assertEqual(store.remove_board("dev@192.168.0.50"), "")
         self.assertEqual(store.load_boards(), [])
+
+
+class DevDataTest(unittest.TestCase):
+    def test_dev_app_never_changes_the_real_settings(self):
+        import importlib.machinery
+        import importlib.util
+        loader = importlib.machinery.SourceFileLoader("launch", str(Path(__file__).resolve().parent.parent / "launch.pyw"))
+        launch = importlib.util.module_from_spec(importlib.util.spec_from_loader("launch", loader))
+        loader.exec_module(launch)
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {"LOCALAPPDATA": folder}):
+            os.environ.pop(paths.DATA_ENV, None)
+            launch.separate_dev_data(launch.PORT)
+            self.assertNotIn(paths.DATA_ENV, os.environ, "정식 앱은 그대로다")
+            store.save_board("me@192.168.0.10", "정식")
+            real = paths.settings().read_text(encoding="utf-8")
+
+            launch.separate_dev_data(8093)
+            self.assertEqual(store.load_address(), "me@192.168.0.10", "처음에는 보드 목록을 가져온다")
+            store.save_board("dev@192.168.0.11", "시험")
+            os.environ.pop(paths.DATA_ENV)
+            self.assertEqual(paths.settings().read_text(encoding="utf-8"), real)
+
+            launch.separate_dev_data(8093)
+            self.assertEqual(store.load_address(), "dev@192.168.0.11", "다음에 켜도 시험용 설정을 덮어쓰지 않는다")
 
 
 if __name__ == "__main__":

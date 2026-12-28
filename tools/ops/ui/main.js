@@ -1,5 +1,6 @@
 // 상태를 한곳에 들고, 바뀌면 화면들을 다시 그린다. 파일별 역할은 README.md에 있다.
 import * as api from "./api.js";
+import { connect, follow as followConnect } from "./connect.js";
 import * as connection from "./connection.js";
 import { $, appLabel, commitText } from "./parts.js";
 import * as askScreen from "./screens/ask.js";
@@ -24,26 +25,34 @@ const app = {
   openedRun: null,  // 자세히 보고 있는 실행의 번호
   busy: false,    // 배포처럼 오래 걸리는 일을 하는 중
 };
+const EDITOR_OPENED = "VS Code에서 보드의 홈 폴더를 엽니다. 처음이면 준비에 몇 분 걸릴 수 있고, 보드 종류를 물으면 Linux를 고르세요.\n"
+  + "열어 두면 보드 메모리를 약 650 MB 쓰고, 창을 닫아도 한동안 남습니다. 성능은 열기 전이나 보드를 다시 켠 뒤에 재세요.\n"
+  + "배포한 코드(robot 폴더)는 여기서 고치지 마세요. 배포 기록과 달라집니다.";
 let sessionVersion = 0;  // 세션이 바뀔 때마다 올라간다. 바꾸기 전에 보낸 느린 응답을 버리는 데 쓴다
 
 // --- 그리기 ---
 
 const choosing = () => app.session?.mode === "setup";
+const paused = () => Boolean(app.session?.paused);  // 사용자가 연결을 해제했다. 보드에 아무것도 묻지 않는다
 
 function draw() {
   const { state, offline, busy } = app;
   document.body.classList.toggle("setup", choosing());
   header.draw(app);
   if (state && !offline) {
-    statusScreen.draw(state, busy);
+    statusScreen.draw(state, busy, app.board);
     boardScreen.drawMode(state, busy);
     runsScreen.draw(state);
     measureScreen.draw(state, busy);
   }
-  if (offline && !choosing()) {
-    $("trouble-title").textContent = offline.title;
-    $("trouble-title").className = "bad";
-    $("trouble-detail").textContent = offline.detail;
+  if (!choosing()) {
+    const trouble = paused() ? { title: "연결을 해제한 보드입니다", detail: "다시 연결을 누르기 전까지 이 보드에 접속하지 않습니다. 보드에서 돌던 프로그램은 그대로입니다." }
+      : offline ?? { title: "보드를 확인하는 중입니다", detail: "" };
+    $("trouble-title").textContent = trouble.title;
+    $("trouble-title").className = offline && !paused() ? "bad" : "";
+    $("trouble-detail").textContent = trouble.detail;
+    $("trouble-connection").hidden = app.session?.mode !== "board" || !paused() && !offline?.lost;
+    $("trouble-connection").textContent = paused() ? "다시 연결" : "연결 해제";
   }
   showScreen();
 }
@@ -85,6 +94,15 @@ async function refresh() {
     }
     return;
   }
+  if (paused()) {
+    try {
+      const current = await api.loadSession();  // 노트북 안에서만 묻는다. 다른 창에서 다시 연결했는지 본다
+      if (version === sessionVersion && (!current.paused || current.address !== app.session.address)) sessionChanged(current, "");
+    } catch {
+      // 다음 차례에 다시 본다
+    }
+    return;
+  }
   const wasOffline = app.offline;
   try {
     const state = await api.loadState();
@@ -100,11 +118,12 @@ async function refresh() {
       app.offline = null;
       return draw();
     }
+    if (error.paused) return sessionChanged({ ...app.session, paused: true }, "");  // 다른 창에서 해제했다
     if (error.status === 503) connection.failed();  // 보드가 답하지 않을 때만. 다른 오류는 끊긴 것이 아니다
     // 예전 상태를 지금 상태처럼 보여 주지 않는다
     app.offline = error instanceof api.AppClosed
       ? { title: "이 화면의 프로그램이 꺼졌습니다", detail: "이 창을 닫고 EdgeDeck을 다시 열어 주세요." }
-      : { title: "보드 상태를 알 수 없습니다", detail: error.message };
+      : { title: "보드 상태를 알 수 없습니다", detail: error.message, lost: true };
   }
   draw();
   if (wasOffline && !app.offline) refreshBoard();
@@ -113,7 +132,7 @@ async function refresh() {
 
 let checking = false, checkAgain = false;
 async function refreshBoard() {
-  if (choosing()) return;
+  if (choosing() || paused()) return;
   if (checking) {
     checkAgain = true;  // 지금 읽는 값은 이미 옛것일 수 있다. 끝나면 한 번 더 읽는다
     return;
@@ -122,7 +141,7 @@ async function refreshBoard() {
   boardScreen.drawChecking(true);
   do {
     checkAgain = false;
-    if (choosing()) break;
+    if (choosing() || paused()) break;
     const version = sessionVersion;
     try {
       const report = await api.loadBoard();
@@ -137,7 +156,7 @@ async function refreshBoard() {
   } while (checkAgain);
   checking = false;
   boardScreen.drawChecking(false);
-  header.draw(app);
+  draw();
 }
 
 /** 주소가 가리키는 실행을 노트북으로 받아 분석한 결과를 보여 준다. */
@@ -232,6 +251,58 @@ async function changeMode(mode, password) {
   refreshBoard();  // 점검 결과도 새 모드로
 }
 
+/** 준비 마치기. 새 창에서 보드 비밀번호를 넣는 동안 보드에 묻지 않고 기다린다. */
+async function prepareBoard() {
+  if (app.busy) return;
+  const say = text => drawJob({ running: true, steps: [text] });
+  app.busy = true;
+  draw();
+  try {
+    const result = await connect(app.session.address, "", say);
+    drawJob({ running: false, ok: result.state === "done", message: result.state === "done" ? "준비를 마쳤습니다." : result.message });
+  } catch (error) {
+    drawJob({ running: false, ok: false, message: error.message || "준비하지 못했습니다." });
+  }
+  app.busy = false;
+  await refresh();
+  refreshBoard();
+}
+
+/** 보드의 홈 폴더를 노트북의 VS Code로 연다. */
+async function openEditor() {
+  if (app.busy) return;
+  const version = sessionVersion;
+  const show = (ok, message) => { if (version === sessionVersion) drawJob({ running: false, ok, message }); };
+  app.busy = true;
+  draw();
+  drawJob({ running: true, steps: ["VS Code를 여는 중입니다"] });
+  try {
+    await api.openEditor();
+    show(true, EDITOR_OPENED);
+  } catch (error) {
+    show(false, error.message || "VS Code를 열지 못했습니다.");
+  }
+  app.busy = false;
+  draw();
+}
+
+/** 연결하는 중에 화면을 새로 고쳤으면 끝날 때까지 이어서 보여 준다. */
+async function resumeConnect() {
+  const now = await api.loadConnect();
+  if (!now.running) return;
+  app.busy = true;
+  draw();
+  try {
+    const result = await followConnect(text => drawJob({ running: true, steps: [text] }));
+    drawJob({ running: false, ok: result.state === "done", message: result.message });
+  } finally {
+    app.busy = false;
+  }
+  await refresh();  // 첫 화면이었으면 새 보드로 넘어간다
+  refreshBoard();
+  if (location.hash === "#boards") boardsScreen.refresh();
+}
+
 /** 첫 화면, 예시, 내 보드 사이를 옮겼다. 옛 보드의 값은 버리고 새 보드로 다시 읽는다. */
 function sessionChanged(session, targetHash = "#status") {
   sessionVersion += 1;
@@ -239,6 +310,7 @@ function sessionChanged(session, targetHash = "#status") {
   $("job").hidden = true;
   if (session.mode !== "setup" && targetHash) location.hash = targetHash;
   connection.reset();
+  boardScreen.resetCamera();
   draw();
   settingsScreen.load();
   refresh();
@@ -247,26 +319,48 @@ function sessionChanged(session, targetHash = "#status") {
 
 // --- 시작 ---
 
+let keepNotice = false;  // 앱이 스스로 화면을 옮기면서 띄운 안내는 그 한 번만 남긴다
+
+// 개발용으로 켠 창을 구분한다. 정식 앱(8091)의 제목은 그대로 둔다. web.py가 그 제목으로 열린 창을 찾는다
+if (location.port !== "8091") document.title += " (Dev)";
+
 statusScreen.listen(act);
 boardsScreen.listen({
   onSelect: session => sessionChanged(session, "#board"),  // 카드를 누르면 기존 보드 환경 상세 화면을 재활용한다
   onSession: session => {
-    const changed = session.mode !== app.session?.mode || session.address !== app.session?.address;
+    const changed = session.mode !== app.session?.mode || session.address !== app.session?.address || session.paused !== app.session?.paused;
     if (changed) sessionChanged(session, session.mode === "setup" ? "" : "#boards");
     else { app.session = session; header.draw(app); settingsScreen.load(); }
   },
+  onNotice: message => drawJob({ running: false, ok: false, message }),
 });
-boardScreen.listen({ onMode: changeMode, onRecheck: refreshBoard });
+$("trouble-connection").addEventListener("click", async () => {
+  $("trouble-connection").disabled = true;
+  try {
+    sessionChanged(await api.setConnected(app.session.address, paused()), "");
+  } catch (error) {
+    drawJob({ running: false, ok: false, message: error.message || "바꾸지 못했습니다." });
+  } finally {
+    $("trouble-connection").disabled = false;
+  }
+});
+boardScreen.listen({ onMode: changeMode, onRecheck: refreshBoard, onPrepare: prepareBoard, onEditor: openEditor });
 runScreen.listen({ onAgain: openRun, onAsk: () => askScreen.open(app.openedRun), onDelete: deleteOpenedRun });
 askScreen.listen();
 measureScreen.listen(() => api.openLab().catch(refresh));
 header.listen(sessionChanged);
-setupScreen.listen(sessionChanged);
+setupScreen.listen((session, notice) => {
+  if (!notice) return sessionChanged(session);
+  keepNotice = location.hash !== "#board";
+  sessionChanged(session, "#board");  // 남은 일과 '준비 마치기'가 있는 화면
+  drawJob({ running: false, ok: false, message: notice });
+});
 helpScreen.listen(() => app);
 settingsScreen.listen(() => app, sessionChanged);
 updateBanner.listen(() => { if (!app.busy) refresh(); });  // 배포할 버전도 새로 받은 main으로
 addEventListener("hashchange", () => {
-  if (!app.busy) $("job").hidden = true;  // 끝난 일의 결과를 다른 화면까지 끌고 가지 않는다
+  if (!app.busy && !keepNotice) $("job").hidden = true;  // 끝난 일의 결과를 다른 화면까지 끌고 가지 않는다
+  keepNotice = false;
   showScreen();
   if (location.hash === "#boards") boardsScreen.refresh();
   openRun();
@@ -284,7 +378,7 @@ app.connection = api.stayConnected();  // 들고 있지 않으면 브라우저�
 api.loadSession().then(session => {
   app.session = session;
   if (!location.hash && session.mode !== "setup") location.hash = "#boards";
-  follow();  // 새로 고쳐도 진행 중인 작업을 이어서 보여 준다
+  follow().then(resumeConnect).catch(() => {});  // 새로 고쳐도 진행 중인 작업을 이어서 보여 준다
   refreshBoard();
   if (location.hash === "#boards") boardsScreen.refresh();
 }, () => follow());

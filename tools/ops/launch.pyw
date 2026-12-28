@@ -4,6 +4,7 @@
 """
 import argparse
 import os
+import shutil
 import sys
 import traceback
 from pathlib import Path
@@ -40,11 +41,29 @@ def read_port(argv):
     return args.port
 
 
+def separate_dev_data(port):
+    """개발용으로 켠 앱(정식 포트가 아님)은 데이터 폴더를 따로 쓴다. 시험하다 정식 앱의 보드 목록을 망가뜨리지 않는다.
+
+    처음 한 번만 정식 앱의 설정을 복사해 와서 보드를 다시 적지 않게 한다. 그 뒤로는 서로 영향을 주지 않는다.
+    """
+    import paths
+    if port == PORT or os.environ.get(paths.DATA_ENV):
+        return
+    real = paths.data()
+    dev = real.with_name(real.name + " Dev")
+    if not dev.exists():
+        dev.mkdir(parents=True)
+        if (real / "settings.json").is_file():
+            shutil.copyfile(real / "settings.json", dev / "settings.json")
+    os.environ[paths.DATA_ENV] = str(dev)  # 여기서 여는 실험실과 다시 켠 앱도 이어받는다
+
+
 def main():
     port = read_port(sys.argv[1:])
     # 설치 파일은 정식 포트(8091)의 앱만 닫으면 된다. 개발용 포트(예: 8093)는 설치 뮤텍스를 걸지 않는다
     mutex = hold_mutex() if port == PORT else None  # noqa: F841  프로그램이 끝날 때까지 쥐고 있어야 한다
     try:
+        separate_dev_data(port)
         from errors import BoardError
         from session import Session
         from web import bring_to_front, is_already_open, open_window, serve

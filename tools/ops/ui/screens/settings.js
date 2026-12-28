@@ -37,8 +37,10 @@ function draw() {
   const demo = settings?.mode === "demo" || readApp().session?.mode === "demo";
   $("board-facts").replaceChildren(pair("주소", demo ? "예시 보드 (연결 안 함)" : settings?.address || "모름"));
   if (document.activeElement !== $("address")) $("address").value = demo ? "" : settings?.address || "";
-  $("terminal").disabled = !settings || demo;
+  const paused = Boolean(settings?.paused);
+  $("terminal").disabled = !settings || demo || paused;
   $("terminal-about").textContent = demo ? "예시 화면에서는 열 수 없습니다."
+    : paused ? "연결을 해제한 보드입니다. 보드 현황에서 '다시 연결'을 누르면 열 수 있습니다."
     : `${settings?.terminal ?? "터미널"} 창에서 보드에 접속합니다. 창을 닫아도 보드 프로그램에는 영향이 없습니다.`;
 }
 

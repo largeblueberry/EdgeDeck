@@ -11,6 +11,7 @@ import subprocess
 from abc import ABC, abstractmethod
 from pathlib import Path
 
+import editor
 import paths
 from errors import BoardError, Unreachable
 
@@ -20,7 +21,7 @@ NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # 검은 창이 뜨지 �
 NEW_CONSOLE = getattr(subprocess, "CREATE_NEW_CONSOLE", 0)
 SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=8"]
 SSH_TRIES = 3
-FIND_BENCH = "-f '[b]ench.py models/'"  # [b]처럼 쓰면 pgrep이 자기 자신을 찾지 않는다
+FIND_BENCH = r"-f '[b]ench\.py models/|[b]ench_cpu\.py run'"  # [b]처럼 쓰면 pgrep이 자기 자신을 찾지 않는다
 
 
 class Board(ABC):
@@ -38,6 +39,10 @@ class Board(ABC):
         """보드 환경 점검(board_check.py --json)의 결과."""
 
     @abstractmethod
+    def check_camera(self):
+        """카메라를 쓸 수 있는지, 연결돼 있으면 사진이 찍히는지(board_check.py --camera). 사진은 보드에 남기지 않는다."""
+
+    @abstractmethod
     def send_release(self, commit, archive):
         """배포할 버전의 파일(tar)을 보드의 releases/<commit>에 둔다. 바꿔 끼우는 것은 call("deploy")가 한다."""
 
@@ -53,15 +58,25 @@ class Board(ABC):
     def open_terminal(self):
         """보드에 접속한 터미널을 새 창으로 연다."""
 
+    @abstractmethod
+    def open_editor(self):
+        """보드의 홈 폴더를 노트북의 VS Code로 연다. 열 수 없으면 이유를 BoardError로."""
+
 
 def explain_connection(error):
     """처음 쓰는 사람은 전원보다 접속 준비에서 막힌다. 고칠 곳이 다르므로 나눠서 말한다."""
+    if "REMOTE HOST IDENTIFICATION HAS CHANGED" in error:  # 다른 보드일 수도 있어 앱이 스스로 지우지 않는다
+        return "전에 이 주소로 접속한 보드와 다른 보드입니다. SD 카드를 다시 구웠거나 보드를 바꾼 것이 맞다면 터미널에서 'ssh-keygen -R 주소'(계정@ 없이)를 실행한 뒤 다시 연결하세요."
     if "Host key verification failed" in error:
-        return "이 보드에 처음 접속합니다. 터미널에서 'ssh 계정@주소'로 한 번 접속해 yes라고 답한 뒤 다시 열어 주세요. 전에 쓰던 주소라면 보드가 바뀐 것일 수 있습니다."
+        return "이 보드에 처음 접속합니다. 보드 현황의 '보드 추가'에서 이 주소로 연결을 누르세요."
     if "Permission denied (" in error:  # 괄호가 없으면 방화벽이 막은 것이다
-        return "보드가 이 노트북을 모릅니다. SSH 키를 등록해야 합니다. 방법은 tools/ops/README.md의 준비 3번에 있습니다."
+        return "보드가 이 노트북을 모릅니다. 보드 현황의 '보드 추가'에서 이 주소로 연결을 누르세요."
     if "Connection refused" in error:
         return "보드는 켜져 있는데 SSH 접속을 받지 않습니다. 켜지는 중이면 잠시 기다리세요."
+    if "Could not resolve hostname" in error:
+        return "이 이름의 보드를 찾지 못했습니다. 오타가 없는지 보고, 이름 대신 IP 주소를 적어 보세요."
+    if "Not allowed at this time" in error or "Connection closed by" in error or "Connection reset by" in error:
+        return "보드가 접속을 끊었습니다. 비밀번호를 여러 번 틀리면 잠시 막습니다. 1분쯤 뒤에 다시 하세요."
     return "보드에 연결할 수 없습니다. 보드의 전원, 같은 네트워크인지, 주소가 맞는지 확인하세요."
 
 
@@ -71,12 +86,27 @@ def terminal_command(address, windows_terminal):
     주소는 저장할 때 형식을 검사했다(store.is_address). -로 시작하지 않아 ssh 옵션으로 읽히지 않는다.
     """
     if windows_terminal:
-        return ["wt", "new-tab", "--title", "Jetson 보드", "ssh", address]
+        return ["wt", "new-tab", "--title", "보드", "ssh", address]
     return ["cmd", "/k", "ssh", address]  # 접속이 끊겨도 창이 바로 닫히지 않아 이유를 읽을 수 있다
 
 
 def terminal_name():
     return "Windows 터미널" if shutil.which("wt") else "명령 프롬프트"
+
+
+def run_ssh(address, command, stdin=None, timeout=30):
+    """비밀번호를 묻지 않는 접속으로 명령 하나를 실행한다. 답이 없으면 Unreachable."""
+    for _ in range(SSH_TRIES):
+        try:
+            result = subprocess.run(["ssh", *SSH_OPTIONS, address, command], input=stdin,
+                                    stdin=None if stdin is not None else subprocess.DEVNULL,
+                                    capture_output=True, timeout=timeout, creationflags=NO_WINDOW)
+        except subprocess.TimeoutExpired:
+            raise Unreachable("보드가 응답하지 않습니다.") from None
+        # 노트북이 연결할 포트를 열지 못한 경우다. 보드에 닿기 전이라 다시 해도 같은 일을 두 번 하지 않는다
+        if not (result.returncode == 255 and b"Bad address" in result.stderr):
+            break
+    return result
 
 
 class SshBoard(Board):
@@ -85,16 +115,7 @@ class SshBoard(Board):
 
     def ssh(self, command, stdin=None, timeout=30):
         """명령 하나를 실행한다. 보드에 닿지 못했으면 Unreachable, 닿았지만 들어가지 못했으면 BoardError."""
-        for _ in range(SSH_TRIES):
-            try:
-                result = subprocess.run(["ssh", *SSH_OPTIONS, self.address, command], input=stdin,
-                                        stdin=None if stdin is not None else subprocess.DEVNULL,
-                                        capture_output=True, timeout=timeout, creationflags=NO_WINDOW)
-            except subprocess.TimeoutExpired:
-                raise Unreachable("보드가 응답하지 않습니다.") from None
-            # 노트북이 연결할 포트를 열지 못한 경우다. 보드에 닿기 전이라 다시 해도 같은 일을 두 번 하지 않는다
-            if not (result.returncode == 255 and b"Bad address" in result.stderr):
-                break
+        result = run_ssh(self.address, command, stdin, timeout)
         if result.returncode == 255:
             error = result.stderr.decode("utf-8", "replace")
             answered = "Permission denied (" in error or "Host key verification failed" in error  # 보드에 닿았지만 들어가지 못했다
@@ -103,7 +124,7 @@ class SshBoard(Board):
 
     def text(self, command, stdin=None, timeout=30):
         """명령의 출력(글자)과 오류 출력을 합쳐 (종료 코드, 출력, 오류)로."""
-        result = self.ssh(command, stdin.encode() if stdin is not None else None, timeout)
+        result = self.ssh(command, stdin.encode() if isinstance(stdin, str) else stdin, timeout)
         return result.returncode, result.stdout.decode("utf-8", "replace"), result.stderr.decode("utf-8", "replace")
 
     def _script(self, script, arguments, timeout):
@@ -121,6 +142,9 @@ class SshBoard(Board):
 
     def check(self):
         return self._script(BOARD_CHECK, ["--json"], 60)
+
+    def check_camera(self):
+        return self._script(BOARD_CHECK, ["--camera"], 90)
 
     def send_release(self, commit, archive):
         receive = (f"set -e; cd ~/robot/releases; new=$(mktemp -d .new-XXXXXX); trap 'rm -rf \"$new\"' EXIT; "
@@ -167,3 +191,11 @@ class SshBoard(Board):
     def open_terminal(self):
         use_wt = bool(shutil.which("wt"))
         subprocess.Popen(terminal_command(self.address, use_wt), creationflags=0 if use_wt else NEW_CONSOLE)
+
+    def open_editor(self):
+        """배포한 코드(~/robot)가 아니라 홈을 연다. 배포본을 직접 고치면 배포 기록과 달라진다."""
+        code = editor.require_editor()
+        home = self.text("printf '%s' \"$HOME\"")[1]  # 꺼진 보드면 여기서 이유를 말한다. VS Code의 오류보다 알기 쉽다
+        if not home.startswith("/"):
+            raise BoardError("보드의 홈 폴더를 읽지 못했습니다.")
+        editor.open_folder(code, self.address, home)

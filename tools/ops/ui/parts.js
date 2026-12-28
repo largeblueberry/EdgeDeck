@@ -41,8 +41,64 @@ export function pair(name, value, className = "") {
 
 export const commitText = about => `${about.commit.slice(0, 7)} ${about.subject}`;
 
+/** 목록에서 쓰는 한 줄. 넘치면 …로 자르고, 전체 메시지는 마우스를 올리거나 자세히 열면 보인다. */
+export function commitLine(about) {
+  const p = document.createElement("p"), subject = document.createElement("span"), id = document.createElement("span");
+  p.className = "commit small dim";
+  p.title = commitText(about);
+  subject.textContent = about.subject.replace(/^(feat|fix|docs|chore|refactor|test|style|perf|build|ci|revert)(\([^)]*\))?!?:\s*/i, "");
+  id.textContent = about.commit.slice(0, 7);
+  p.append(subject, id);
+  return p;
+}
+
 export const when = ts => new Date(ts * 1000).toLocaleString("ko-KR",
   { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+
+/** "오늘 11:50", "12. 21. 11:50". 방금 읽은 값에 쓴다. 저장하는 보고서에는 날짜가 있는 when을 쓴다. */
+export function recent(ts) {
+  const time = new Date(ts * 1000);
+  return time.toDateString() === new Date().toDateString()
+    ? "오늘 " + time.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false }) : when(ts);
+}
+
+/** 막대 하나. 값은 옆의 글자에 있다. */
+export function meter(ratio, className = "") {
+  const track = document.createElement("div"), used = document.createElement("div");
+  track.className = "meter " + className;
+  used.style.width = `${ratio * 100}%`;
+  track.append(used);
+  return track;
+}
+
+/** 할 일. "$ "로 시작하는 줄은 보드에서 실행할 명령이라 복사 버튼을 붙인다. */
+export function advice(text) {
+  const box = document.createElement("div");
+  box.className = "advice small";
+  for (const row of text.split("\n").filter(Boolean)) {
+    if (!row.startsWith("$ ")) {
+      box.append(line(row, "dim"));
+      continue;
+    }
+    const command = row.slice(2), code = document.createElement("code"), copy = document.createElement("button"), both = document.createElement("div");
+    both.className = "command";
+    code.textContent = command;
+    copy.type = "button";
+    copy.textContent = "복사";
+    copy.addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText(command);
+        copy.textContent = "복사됨";
+      } catch {
+        copy.textContent = "복사 실패";
+      }
+      setTimeout(() => { copy.textContent = "복사"; }, 2000);
+    });
+    both.append(code, copy);
+    box.append(both);
+  }
+  return box;
+}
 
 export function duration(seconds) {
   if (seconds < 60) return `${Math.round(seconds)}초`;

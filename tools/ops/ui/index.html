@@ -44,7 +44,7 @@
     </div>
     <form id="setup-form" class="panel choice">
       <div><label for="setup-address"><strong>내 보드 연결하기</strong></label>
-        <p class="small dim">보드의 계정과 주소를 적어 주세요. 예: jetson@192.168.0.10</p>
+        <p class="small dim">보드를 켜고 같은 네트워크에 연결한 뒤 계정과 주소를 적어 주세요. 예: jetson@192.168.0.10, pi@raspberrypi.local</p>
         <input id="setup-address" autocomplete="off" spellcheck="false" placeholder="계정@주소" required>
         <p id="setup-result" class="small bad" role="status"></p></div>
       <button id="setup-connect" class="main">연결하기</button>
@@ -55,6 +55,7 @@
     <h1 id="trouble-title" role="status">보드를 확인하는 중입니다</h1>
     <p id="lost" hidden></p>
     <p id="trouble-detail"></p>
+    <p><button id="trouble-connection" hidden></button></p>
   </section>
 
   <section id="boards" hidden>
@@ -84,7 +85,16 @@
   </section>
 
   <section id="board" hidden>
-    <div class="head"><div><h1>보드 환경</h1><p id="board-about" class="dim" role="status"></p></div><button id="recheck">다시 확인</button></div>
+    <div class="head"><div><h1>보드 환경</h1><p id="board-about" class="dim" role="status"></p></div><div class="buttons"><button id="recheck">다시 확인</button><button id="open-editor">VS Code로 열기</button></div></div>
+    <div id="board-body" class="stack" hidden>
+      <div class="panel">
+        <h2 id="checks-title"></h2>
+        <ul id="checks" class="checks"></ul>
+        <details id="checks-more"><summary id="checks-fine-title" class="small dim"></summary><ul id="checks-fine" class="checks"></ul></details>
+      </div>
+      <div class="panel" id="changes-panel" hidden><h2 id="changes-title"></h2><dl id="changes" class="facts"></dl><p id="changes-about" class="small dim"></p></div>
+      <div class="panel" id="now-panel"><h2>지금 상태</h2><div id="now"></div></div>
+    </div>
     <div class="panel choice" id="mode-panel">
       <div>
         <h2>전원 모드</h2>
@@ -93,10 +103,19 @@
       </div>
       <div id="modes" role="group" aria-label="전원 모드"></div>
     </div>
-    <div id="board-body" hidden>
-      <div class="panel" id="changes-panel"><h2 id="changes-title"></h2><dl id="changes" class="facts"></dl><p id="changes-about" class="small dim"></p></div>
+    <div class="panel" id="camera-panel">
+      <div class="choice"><div><h2>카메라</h2><p id="camera-about" class="dim" role="status"></p></div><button id="camera-check">카메라 점검</button></div>
+      <dl id="camera-guide" class="facts" hidden>
+        <div><dt>리본 케이블 카메라</dt><dd>보드 전원을 <strong>끄고</strong> 꽂은 뒤 켜세요.</dd></div>
+        <div><dt>USB 카메라</dt><dd>보드가 켜져 있을 때 꽂아도 됩니다.</dd></div>
+      </dl>
+      <ul id="camera-steps" class="checks" hidden></ul>
+      <div id="camera-photos"></div>
+      <details id="camera-more" hidden><summary class="small dim">점검한 내용</summary><ul id="camera-rest" class="checks"></ul></details>
+    </div>
+    <div id="board-more" class="stack" hidden>
       <div class="columns versions" id="versions"></div>
-      <div class="panel"><h2 id="checks-title"></h2><ul id="checks"></ul></div>
+      <div class="small dim"><p id="missing"></p><p id="unchanged"></p><p>보드에 직접 설치된 것만 봅니다. 컨테이너 안은 보지 않습니다.</p></div>
     </div>
   </section>
 
@@ -115,8 +134,8 @@
   </section>
 
   <section id="measure" hidden>
-    <div class="head"><div><h1>성능 측정</h1><p>모델을 일정 시간 돌려 추론 속도, 전력, 온도를 잽니다.</p></div></div>
-    <div class="panel choice"><div><p><strong>Jetson Lab</strong></p><p id="lab-about" class="small dim"></p></div><button id="lab">열기</button></div>
+    <div class="head"><div><h1>성능 측정</h1><p>모델을 일정 시간 돌려 추론 속도와 온도를 잽니다. 전력은 Jetson에서만 잽니다.</p></div></div>
+    <div class="panel choice"><div><p><strong>실험실</strong></p><p id="lab-about" class="small dim"></p></div><button id="lab">열기</button></div>
   </section>
 
   <section id="help" hidden>
@@ -184,13 +203,13 @@
 <dialog id="board-add-dialog" aria-labelledby="board-add-title">
   <form id="board-add-form">
     <h2 id="board-add-title">보드 추가</h2>
-    <p class="small dim">연결할 Linux 보드의 계정과 주소를 적어 주세요.</p>
+    <p class="small dim">Jetson이나 라즈베리파이를 켜고 계정과 주소를 적어 주세요. 처음이면 보드 비밀번호를 물어보는 창이 열립니다.</p>
     <label for="board-add-label">이름 <span class="small dim">(비워도 됩니다)</span></label>
     <input id="board-add-label" autocomplete="off" placeholder="예: Orin Nano 1">
     <label for="board-add-address">보드 주소</label>
-    <input id="board-add-address" autocomplete="off" spellcheck="false" placeholder="예: jetson@192.168.0.10" required>
+    <input id="board-add-address" autocomplete="off" spellcheck="false" placeholder="예: jetson@192.168.0.10, pi@192.168.0.20" required>
     <p id="board-add-result" class="small bad" role="status"></p>
-    <div class="buttons"><button type="button" id="board-add-cancel">취소</button><button id="board-add-save" class="main">추가</button></div>
+    <div class="buttons"><button type="button" id="board-add-cancel">닫기</button><button id="board-add-save" class="main">연결</button></div>
   </form>
 </dialog>
 </body>

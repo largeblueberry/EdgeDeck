@@ -30,6 +30,27 @@ def heat_limit(jetson):
     return (90, "99 °C가 되면 칩이 스스로 느려집니다.") if jetson else (75, "라즈베리파이는 80 °C부터 칩이 스스로 느려집니다.")
 
 
+def explain_now(infos, checks, jetson):
+    """메모리, 온도, 저장 공간을 "얼마나 남았고 괜찮은가"로 바꾼다. 기준은 도는 중에 보는 것(explain_health)과 같다. 읽지 못한 것은 뺀다."""
+    found, result = {info["name"]: info for info in infos}, []
+    disk_ok = next((check["ok"] for check in checks if check["name"] == "저장 공간"), True)
+    for name in ("메모리", "저장 공간"):
+        info = found.get(name, {})
+        if not info.get("total_gb"):
+            continue
+        used, total = info["used_gb"], info["total_gb"]
+        ok = (total - used) * 1024 >= LOW_MEMORY_MB if name == "메모리" else disk_ok
+        digits = 1 if total < 10 else 0
+        result.append({"name": name, "ok": ok, "value": f"{total - used:.{digits}f} GB 남음", "meter": min(1, used / total),
+                       "meaning": ("" if ok else "거의 다 썼습니다. ") + f"전체 {total:.{digits}f} GB 중 {used:.{digits}f} GB 사용"})
+    celsius = found.get("온도", {}).get("celsius")
+    if celsius is not None:
+        ok, slow = celsius < heat_limit(jetson)[0], 99 if jetson else 80
+        result.append({"name": "온도", "ok": ok, "value": f"{celsius:.0f} °C", "meter": min(1, celsius / slow),
+                       "meaning": ("정상입니다." if ok else "뜨겁습니다. 식히거나 하던 일을 줄이세요.") + f" {slow} °C가 되면 보드가 스스로 느려집니다."})
+    return result
+
+
 def explain_reason(reason):
     """(쉬운 설명, 할 일). 모르는 이유는 아는 척하지 않는다."""
     for text, meaning, action in KNOWN_REASONS:

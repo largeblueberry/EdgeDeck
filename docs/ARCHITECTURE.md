@@ -26,7 +26,7 @@ EdgeDeck은 터미널을 쓰지 않는 사람이 노트북에서 Jetson·라즈�
   cache\ask\                            AI에게 넘기는 글. 7일 지나면 지운다
 ```
 
-저장소를 받아 개발할 때도 같은 데이터 폴더를 씁니다. 시험은 `JETSON_OPS_DATA` 환경 변수로 임시 폴더를 씁니다.
+저장소에서 명령으로 켤 때도 같은 데이터 폴더를 씁니다. **EdgeDeck (Dev)** 아이콘만 `Jetson Ops Dev` 폴더를 따로 씁니다. 처음 켤 때 정식 앱의 설정을 한 번 복사합니다. 시험은 `JETSON_OPS_DATA` 환경 변수로 임시 폴더를 씁니다.
 
 예전 위치(`tools/bench_app/local.json` 등)에 데이터가 있으면 처음 켤 때 데이터 폴더로 복사합니다. 원본은 지우지 않습니다. 설치 파일도 다시 설치하기 전에 예전 설치본의 데이터를 데이터 폴더로 복사합니다.
 
@@ -41,6 +41,8 @@ EdgeDeck은 터미널을 쓰지 않는 사람이 노트북에서 Jetson·라즈�
 | `repo.py` | Git: 배포할 버전, 바뀐 것, 앱 업데이트 | 원격 데이터 소스 |
 | `ops.py` | `Ops`: 보드 하나에 대한 일(상태, 점검, 배포, 분석). 캐시를 들고 있다. 명령줄 실행도 여기 | UseCase / ViewModel의 일 |
 | `session.py` | 지금 무엇을 보고 있나: 첫 화면, 예시, 내 보드. 보드별 `Ops`를 풀에 들고 전체 보드 현황(`overview`)을 병렬로 읽는다 | 화면 전환과 보드별 상태 풀 |
+| `editor.py` | 노트북의 VS Code와 Remote - SSH 확장을 찾아 보드의 폴더를 연다. 편집기는 만들지 않는다 | 다른 앱을 여는 Intent |
+| `connect.py` | 보드를 처음 연결한다. 비밀번호를 받을 새 창(`connect_window.py`)을 열고, 보드에서 `board_setup.sh`를 돌리고, 성공한 뒤에만 보드를 저장한다. `Board`가 생기기 전의 일이라 인터페이스 밖에 있다 | 로그인 화면과 계정 등록 |
 | `web.py` | 로컬 HTTP 서버 하나. 화면 파일과 API | Activity |
 | `launch.pyw` | 아이콘이 실행하는 파일. 이미 켜져 있으면 그 창을 앞으로 | 런처 |
 
@@ -50,10 +52,12 @@ EdgeDeck은 터미널을 쓰지 않는 사람이 노트북에서 Jetson·라즈�
 |---|---|
 | `call(command, *arguments)` | 보드에서 `board_side.py`의 명령을 실행하고 JSON 결과를 받는다 |
 | `check()` | 보드 환경 점검(`board_check.py --json`) |
+| `check_camera()` | 카메라를 쓸 수 있는지, 꽂혀 있으면 사진이 찍히는지(`board_check.py --camera`). 버튼을 누를 때만 한다 |
 | `send_release(commit, archive)` | 배포할 버전의 파일을 보드로 보낸다 |
 | `read_log(run)` | 실행 하나의 기록(gzip) |
 | `change_power_mode(mode, password)` | 전원 모드를 바꾼다 |
 | `open_terminal()` | 보드에 접속한 터미널을 연다 |
+| `open_editor()` | 보드의 홈 폴더를 노트북의 VS Code로 연다. 열 수 없으면 이유를 말한다 |
 
 ## 화면 전환
 
@@ -69,6 +73,8 @@ EdgeDeck은 터미널을 쓰지 않는 사람이 노트북에서 Jetson·라즈�
 
 화살표는 모두 `POST /api/session` 하나입니다. 서버는 세션을 바꾸고, 화면은 상태를 다시 읽습니다. 업데이트할 때만 프로그램을 다시 켭니다.
 
+보드마다 **연결 해제**와 **다시 연결**이 있습니다. 해제한 보드는 목록에 남지만 앱이 접속하지 않습니다. 보드에 접속하는 요청은 모두 `web.py`의 `board_ops()`를 지나므로 거기서 막고, 보드 현황(`overview`)은 해제한 보드를 건너뜁니다. 해제 여부는 `settings.json`에 있어 앱을 다시 켜도 유지됩니다. 보드에서 도는 프로그램은 건드리지 않습니다.
+
 ## 앱 업데이트와 로봇 코드 배포
 
 - 둘 다 GitHub의 `main`에서 옵니다. 배포는 `main`의 `robot/` 폴더를 보드로 보냅니다.
@@ -76,6 +82,7 @@ EdgeDeck은 터미널을 쓰지 않는 사람이 노트북에서 Jetson·라즈�
 
 ## 아직 남긴 것
 
+- **실험실은 보드 종류에 따라 다른 코드로 잽니다.** Jetson은 `tools/bench/bench.py`(TensorRT, GPU), 라즈베리파이는 `bench_cpu.py`(ONNX Runtime, CPU)입니다. 간격, 부하, 통계는 같은 코드를 씁니다.
 - **실험실(`tools/bench_app`)은 tkinter 창입니다.** 웹 화면으로 옮기면 Python 전체 대신 작은 Python을 넣을 수 있습니다. 이 구조 위에서 옮깁니다. 지금은 `boards`, `store`, `paths`를 함께 씁니다.
 - **배포는 systemd 서비스 하나(`robot-infer.service`)를 전제로 합니다.** ROS 2 노드 여러 개와 colcon 빌드는 첫 ROS 2 노드를 보드에 올릴 때 실제 모양을 보고 정합니다. 그때 보드 쪽 실행 방식이 두 번째 인터페이스가 됩니다.
 - **여러 보드는 목록 전환형입니다.** 보드 현황(Grid)에서 `board_side.py brief`로 각 보드의 가벼운 연결·실행 상태만 병렬로 보고, 카드를 누르면 선택한 보드의 기존 상세 화면(보드 환경·상태·실행 기록)을 그대로 재활용합니다. 보드마다 다른 폴더를 배포하는 기능은 보드별 역할이 정해진 뒤 추가합니다.
