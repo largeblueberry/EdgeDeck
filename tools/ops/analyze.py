@@ -194,9 +194,9 @@ def conclude(seconds, frames, spans, moments, period):
 
 
 def analyze(events):
-    """기록 전체를 받아 화면과 보고서에 쓸 것만 돌려준다. 추론을 한 장도 못 했으면 None."""
+    """기록 전체를 받아 화면과 보고서에 쓸 것만 돌려준다. 추론을 한 장도 못 했거나 목표 속도(fps)가 없는 프로그램이면 None."""
     start = next((event for event in events if event["event"] == "start"), None)
-    if not start or not any(event["event"] == "frame" for event in events):
+    if not start or not start.get("fps") or not any(event["event"] == "frame" for event in events):
         return None
     # 보드의 시각은 켠 뒤 크게 뛸 수 있다. 지난 시간으로 재고, 시각은 마지막 기록에 맞춰 거꾸로 셈한다
     zero, last = start["mono"], events[-1]

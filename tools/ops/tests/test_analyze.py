@@ -33,6 +33,11 @@ def record(seconds=300, latency=lambda t: 16.5, missed=lambda t: 0, stage="after
 
 
 class AnalyzeTest(unittest.TestCase):
+    def test_program_without_target_speed_has_no_speed_report(self):
+        events = record(seconds=20)
+        del events[0]["fps"]
+        self.assertIsNone(analyze(events))
+
     def titles(self, **changes):
         return [moment["title"] for moment in analyze(record(**changes))["moments"]]
 

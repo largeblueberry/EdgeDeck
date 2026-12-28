@@ -70,8 +70,8 @@ class Ops:
         runs, history, current = status["runs"], status["history"], status["current"]
         for index, run in enumerate(runs):
             run["about"] = describe(run["release"]) if run["release"] else None
-            run["latest"] = index == 0
-            run["live"] = status["running"] and index == 0
+            run["latest"] = index == 0 and not status.get("unreadable")  # 최신 기록을 못 읽었으면 맨 앞은 그 이전 실행이다
+            run["live"] = status["running"] and run["latest"]
             if not run["live"]:
                 run["ended"] = explain_run(run, history)
             self._runs[run["run"]] = run
@@ -285,7 +285,8 @@ def summarize(entry):
         return {"deploy": f"{commit} 배포를 마쳤습니다.", "rollback": f"{commit} 버전으로 되돌렸습니다.",
                 "start": f"{commit} 버전을 다시 시작했습니다.", "stop": "멈췄습니다."}[entry["action"]]
     meaning, todo = explain_reason(entry["reason"])
-    after = f"이전 버전 {entry['restored'][:7]}(으)로 돌아왔습니다." if entry["restored"] else "프로그램은 멈춰 있습니다."
+    kind = "원래" if entry["action"] == "rollback" else "이전"
+    after = f"{kind} 버전 {entry['restored'][:7]}(으)로 돌아왔습니다." if entry["restored"] else "프로그램은 멈춰 있습니다."
     changed = f"전원 모드는 {entry['mode']}로 바꿨습니다. " if entry["action"] == "mode" else ""
     return f"{changed}{commit} 버전이 정상으로 켜지지 않았습니다. {after}\n{meaning} {todo}\n원문: {entry['reason']}"
 

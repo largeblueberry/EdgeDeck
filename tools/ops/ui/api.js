@@ -3,17 +3,26 @@
 /** web.py가 꺼져서 답이 없을 때. 보드에 연결하지 못한 것과 구분한다. */
 export class AppClosed extends Error {}
 
-async function call(path, options) {
+let watching = () => "";
+
+/** 이 창이 보고 있는 보드의 주소를 돌려주는 함수. 모든 요청에 붙인다. 다른 창에서 보드를 바꿨으면 web.py가 거절한다. */
+export function watch(readAddress) {
+  watching = readAddress;
+}
+
+async function call(path, options = {}) {
+  const board = watching();
   let response;
   try {
-    response = await fetch(path, options);
+    response = await fetch(path, { ...options, headers: { ...options.headers, ...(board && { "X-Board": encodeURIComponent(board) }) } });
   } catch {
     throw new AppClosed();
   }
   const body = await response.json();
   // paused: 사용자가 연결을 해제한 보드다.
   // setup: 아직 보드를 고르지 않았다(첫 화면). 보드에 연결하지 못한 것과 다르다
-  if (!response.ok) throw Object.assign(new Error(body.error), { status: response.status, setup: Boolean(body.setup), paused: Boolean(body.paused) });
+  // moved: 다른 창에서 보드를 바꿨다. 요청은 실행되지 않았다
+  if (!response.ok) throw Object.assign(new Error(body.error), { status: response.status, setup: Boolean(body.setup), paused: Boolean(body.paused), moved: Boolean(body.moved) });
   return body;
 }
 

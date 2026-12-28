@@ -119,6 +119,7 @@ async function refresh() {
       return draw();
     }
     if (error.paused) return sessionChanged({ ...app.session, paused: true }, "");  // 다른 창에서 해제했다
+    if (error.moved) return followOtherWindow("다른 창에서 보드를 바꿔서 이 창도 바뀌었습니다.");
     if (error.status === 503) connection.failed();  // 보드가 답하지 않을 때만. 다른 오류는 끊긴 것이 아니다
     // 예전 상태를 지금 상태처럼 보여 주지 않는다
     app.offline = error instanceof api.AppClosed
@@ -128,6 +129,25 @@ async function refresh() {
   draw();
   if (wasOffline && !app.offline) refreshBoard();
   if (location.hash.startsWith("#run/") && !app.openedRun) openRun();  // 이 화면에서 새로 고쳤을 때
+}
+
+/** 다른 창에서 고른 보드로 이 창도 옮긴다. 보드 하나를 보면서 다른 보드를 조작하지 않게 한다. */
+async function followOtherWindow(message) {
+  const version = sessionVersion;
+  try {
+    const current = await api.loadSession();
+    if (version !== sessionVersion) return;  // 그사이 이 창에서 골랐다
+    sessionChanged(current, "");
+    drawJob({ running: false, ok: false, message });
+  } catch {
+    // web.py가 꺼졌다. 다음 refresh가 알린다
+  }
+}
+
+/** 이 창에서 누른 일이 실패했다. 다른 창에서 보드를 바꾼 탓이면 그 보드로 옮긴다. */
+function showFailure(error, fallback) {
+  if (error.moved) return followOtherWindow(error.message);
+  drawJob({ running: false, ok: false, message: error.message || fallback });
 }
 
 let checking = false, checkAgain = false;
@@ -151,7 +171,8 @@ async function refreshBoard() {
     } catch (error) {
       if (version !== sessionVersion) continue;
       app.board = null;
-      if (!error.setup) boardScreen.drawFailure(error.message);
+      if (error.moved) followOtherWindow("다른 창에서 보드를 바꿔서 이 창도 바뀌었습니다.");
+      else if (!error.setup) boardScreen.drawFailure(error.message);
     }
   } while (checkAgain);
   checking = false;
@@ -196,7 +217,7 @@ async function deleteOpenedRun() {
   } catch (error) {
     if (version !== sessionVersion) return;
     runScreen.drawDeleting(false);
-    drawJob({ running: false, ok: false, message: error.message || "기록을 지우지 못했습니다." });
+    showFailure(error, "기록을 지우지 못했습니다.");
   }
 }
 
@@ -224,6 +245,7 @@ async function start(request) {
   } catch (error) {
     if (error.status !== 409) {  // 409는 다른 일이 이미 진행 중이라는 뜻이다. 그 일을 따라간다
       app.busy = false;
+      if (error.moved) return followOtherWindow(error.message);
       if (error.message) drawJob({ running: false, ok: false, message: error.message });
       return refresh();
     }
@@ -236,10 +258,12 @@ function olderAppQuestion({ app: mine, newer_app: newer }) {
     + "오래된 앱으로 배포하면 새 앱에서 고친 배포 과정이 빠질 수 있습니다. 먼저 설정에서 업데이트하는 것이 좋습니다.\n\n그래도 배포할까요?";
 }
 
+const boardName = () => app.session?.label || app.session?.board || "";
+
 function act(action) {
   const question = {
-    rollback: () => `${commitText(app.state.rollback_to)}\n\n이 버전으로 되돌릴까요?`,
-    stop: () => "보드에서 도는 프로그램을 멈출까요?",
+    rollback: () => `${boardName()}\n${commitText(app.state.rollback_to)}\n\n이 버전으로 되돌릴까요?`,
+    stop: () => `${boardName()}\n\n이 보드에서 도는 프로그램을 멈출까요?`,
     deploy: app.state.newer_app && (() => olderAppQuestion(app.state)),  // 묻기만 한다. 막는 것은 robot/program.json의 min_app뿐이다
   }[action];
   const seen = app.state.latest?.commit;  // 지금 화면에 보이는 것만 배포한다
@@ -272,15 +296,14 @@ async function prepareBoard() {
 async function openEditor() {
   if (app.busy) return;
   const version = sessionVersion;
-  const show = (ok, message) => { if (version === sessionVersion) drawJob({ running: false, ok, message }); };
   app.busy = true;
   draw();
   drawJob({ running: true, steps: ["VS Code를 여는 중입니다"] });
   try {
     await api.openEditor();
-    show(true, EDITOR_OPENED);
+    if (version === sessionVersion) drawJob({ running: false, ok: true, message: EDITOR_OPENED });
   } catch (error) {
-    show(false, error.message || "VS Code를 열지 못했습니다.");
+    if (version === sessionVersion) showFailure(error, "VS Code를 열지 못했습니다.");
   }
   app.busy = false;
   draw();
@@ -330,7 +353,12 @@ boardsScreen.listen({
   onSession: session => {
     const changed = session.mode !== app.session?.mode || session.address !== app.session?.address || session.paused !== app.session?.paused;
     if (changed) sessionChanged(session, session.mode === "setup" ? "" : "#boards");
-    else { app.session = session; header.draw(app); settingsScreen.load(); }
+    else {
+      app.session = session;
+      if (!app.busy) $("job").hidden = true;  // 이 창에서 삭제하는 사이에 refresh가 먼저 알아채고 "다른 창에서"라고 알렸을 수 있다
+      header.draw(app);
+      settingsScreen.load();
+    }
   },
   onNotice: message => drawJob({ running: false, ok: false, message }),
 });
@@ -347,7 +375,7 @@ $("trouble-connection").addEventListener("click", async () => {
 boardScreen.listen({ onMode: changeMode, onRecheck: refreshBoard, onPrepare: prepareBoard, onEditor: openEditor });
 runScreen.listen({ onAgain: openRun, onAsk: () => askScreen.open(app.openedRun), onDelete: deleteOpenedRun });
 askScreen.listen();
-measureScreen.listen(() => api.openLab().catch(refresh));
+measureScreen.listen(() => api.openLab().catch(error => showFailure(error, "실험실을 열지 못했습니다.")));
 header.listen(sessionChanged);
 setupScreen.listen((session, notice) => {
   if (!notice) return sessionChanged(session);
@@ -356,7 +384,7 @@ setupScreen.listen((session, notice) => {
   drawJob({ running: false, ok: false, message: notice });
 });
 helpScreen.listen(() => app);
-settingsScreen.listen(() => app, sessionChanged);
+settingsScreen.listen(() => app);
 updateBanner.listen(() => { if (!app.busy) refresh(); });  // 배포할 버전도 새로 받은 main으로
 addEventListener("hashchange", () => {
   if (!app.busy && !keepNotice) $("job").hidden = true;  // 끝난 일의 결과를 다른 화면까지 끌고 가지 않는다
@@ -374,6 +402,7 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
+api.watch(() => app.session?.mode === "setup" ? "" : app.session?.address);
 app.connection = api.stayConnected();  // 들고 있지 않으면 브라우저가 치울 수 있고, 그러면 web.py가 꺼진다
 api.loadSession().then(session => {
   app.session = session;
