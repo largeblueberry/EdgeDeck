@@ -48,6 +48,19 @@ class HandoffTest(unittest.TestCase):
         questions = {suggest_question(run(), None), suggest_question(run(live=True), missed), suggest_question(run(live=True), analyze(record()))}
         self.assertEqual(len(questions), 3)
 
+    def test_plain_pi_run_omits_inference_terms_and_none_columns(self):
+        """fps가 없는 파이 실행의 AI 질문에는 추론용 용어('놓친 장면', 'p99')와 None 칸이 섞이지 않는다."""
+        first = run(run="pi-1", release="cd024a8000-pi", fps=None, power_mode=None, mean_ms=None, p99_ms=None,
+                    skipped_after_warmup=0, temp_c=40.4, mem_free_mb=3521, live=True)
+        older = run(run="pi-0", release="cd024a8000-pi", fps=None, power_mode=None, mean_ms=None, p99_ms=None,
+                    skipped_after_warmup=0, live=False, ended={"level": "idle", "title": "정상 종료되었습니다", "why": "", "evidence": []})
+        text = build(first, None, [first, older], [], BOARD, None, "- 라즈베리파이 기본 프로그램")
+        for unwanted in ("놓친 장면", "p99", "평균 ms", "전원 모드", "None"):
+            self.assertNotIn(unwanted, text)
+        self.assertIn("## 같은 보드의 다른 실행", text)
+        self.assertIn("40 °C", text)
+        self.assertIn("3.4 GB", text)
+
 
 if __name__ == "__main__":
     unittest.main()

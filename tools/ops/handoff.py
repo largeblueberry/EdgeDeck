@@ -66,8 +66,10 @@ def build(run, report, runs, history, board, commits, program):
     program은 그 버전의 ABOUT.md. 프로그램을 만든 사람이 코드와 함께 고치므로 이 도구는 내용을 모른다.
     """
     about = run["about"] or {"commit": "모름", "subject": ""}
-    sections = ["아래는 로봇 보드에서 돈 프로그램의 실행 하나를 도구가 요약한 것입니다. 기록에서 확인된 사실만 있고 원인 추측은 넣지 않았습니다.",
-                HOW_TO_ANSWER, "## 이 프로그램이 하는 일\n" + (program or NO_PROGRAM) + "\n" + WORDS]
+    has_inference = bool(run.get("fps") or report)
+    program_block = "## 이 프로그램이 하는 일\n" + (program or NO_PROGRAM) + ("\n" + WORDS if has_inference else "")
+    sections = ["아래는 보드에서 돈 프로그램의 실행 하나를 도구가 요약한 것입니다. 기록에서 확인된 사실만 있고 원인 추측은 넣지 않았습니다.",
+                HOW_TO_ANSWER, program_block]
 
     versions = [f"- {item['name']}: {item['value'] or '설치되지 않음'}" for item in board["versions"]]
     sections.append("## 보드 (지금 설치된 것)\n" + "\n".join(versions))
@@ -78,6 +80,11 @@ def build(run, report, runs, history, board, commits, program):
     lines = [f"- 버전: {about['commit'][:7]} {about['subject']}", f"- 시작: {moment(run['started_ts'], '%Y-%m-%d %H:%M:%S')}"]
     if report:
         lines += [f"- 결론: {report['title']}. {report['detail']}".rstrip(), *(f"- {name}: {value}" for name, value in report["facts"])]
+    else:
+        if run.get("temp_c") is not None:
+            lines.append(f"- 최근 최고 온도: {run['temp_c']:.0f} °C")
+        if run.get("mem_free_mb") is not None:
+            lines.append(f"- 최근 최소 남은 메모리: {run['mem_free_mb'] / 1024:.1f} GB")
     if run["live"]:
         lines.append("- 끝: 아직 돌고 있음")
     else:
@@ -111,11 +118,25 @@ def build(run, report, runs, history, board, commits, program):
             for entry in sorted(near, key=lambda entry: entry["ts"])))
     others = [other for other in runs if other["run"] != run["run"]]
     if others:
-        sections.append("## 같은 보드의 다른 실행 (걸린 시간은 각 실행의 마지막 약 45초)\n" + table(
-            ["시작", "버전", "전원 모드", "돈 시간(초)", "평균 ms", "느릴 때 ms", "켠 직후를 뺀 놓친 장면", "끝"],
-            [[moment(other["started_ts"], "%m-%d %H:%M"), (other["release"] or "?").split("-", 1)[0][:7], other["power_mode"], round(other["seconds"]),
-              other["mean_ms"], other["p99_ms"], other["skipped_after_warmup"],
-              "돌고 있음" if other["live"] else other["ended"]["title"]] for other in others]))
+        has_power = any(other.get("power_mode") is not None for other in others)
+        has_speed = any(other.get("fps") or other.get("mean_ms") is not None for other in others)
+        heading = "## 같은 보드의 다른 실행" + (" (걸린 시간은 각 실행의 마지막 약 45초)" if has_speed else "")
+        headers = ["시작", "버전", *(["전원 모드"] if has_power else []), "돈 시간(초)",
+                   *(["평균 ms", "느릴 때 ms", "켠 직후를 뺀 놓친 장면"] if has_speed else []), "끝"]
+
+        def other_row(other):
+            return [
+                moment(other["started_ts"], "%m-%d %H:%M"),
+                (other["release"] or "?").split("-", 1)[0][:7],
+                *([other.get("power_mode") or "-"] if has_power else []),
+                round(other["seconds"]),
+                *([other["mean_ms"] if other.get("mean_ms") is not None else "-",
+                   other["p99_ms"] if other.get("p99_ms") is not None else "-",
+                   other["skipped_after_warmup"] if other.get("fps") or other.get("mean_ms") is not None else "-"] if has_speed else []),
+                "돌고 있음" if other["live"] else other["ended"]["title"],
+            ]
+
+        sections.append(heading + "\n" + table(headers, [other_row(other) for other in others]))
     if report:
         sections.append(f"## 시간에 따른 값 ({report['point_seconds']}초마다)\n" + points_table(report))
     return hide_account("\n\n".join(sections))
