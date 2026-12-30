@@ -27,8 +27,9 @@ from ending import describe_ending
 from environment import changes_text, check_engine, check_linger, check_logs, check_needs, find_changes, plain_fix
 from errors import BoardError, Unreachable  # noqa: F401  화면과 명령줄이 여기서 가져간다
 from explain import explain_now, explain_reason, explain_run, explain_state
-from repo import REPO, app_version, changes, describe, fetch, git, is_newer_app, is_trial, latest, pack, read_about, read_program, trial, version_tuple
-from store import load_address, save_address
+from repo import app_version, git, is_newer_app, version_tuple
+from sources import BuiltinTarget, DeploySource, effective_source_id, parse_release_id, source_from_config
+from store import get_source, load_address, save_address
 
 # board_check 항목 중 배포를 막는 것: 이대로는 돌지 못하는 것만. 팀 기준과 다른 것은 알리기만 한다
 BLOCKING = ("저장 공간",)
@@ -42,11 +43,20 @@ class Ops:
     보드를 바꾸면 새 Ops를 만든다(session.Session). 그러면 캐시가 섞이지 않는다.
     """
 
-    def __init__(self, board: Board):
+    def __init__(self, board: Board, source: DeploySource = None):
         self.board = board
+        self.source = source or BuiltinTarget()
         self._runs = {}     # 마지막으로 읽은 실행 요약들. 실행 하나를 분석할 때 멈춘 이유와 시스템 로그를 여기서 찾는다
         self._report = None  # 마지막으로 읽은 보드 환경. AI에게 넘길 글에 쓴다
         self._analyzed = {}  # 끝난 실행은 다시 받아 분석하지 않는다
+
+    def _describe_release(self, release_id):
+        """보드의 릴리스 식별자를 순수 커밋과 대상으로 나눠 Git에 묻는다."""
+        commit, source_id = parse_release_id(release_id)
+        if not commit:
+            return None
+        return {**self.source.describe(commit), "release_id": release_id,
+                "source": effective_source_id(source_id), "legacy": source_id is None}
 
     def read_brief(self):
         """보드 현황 카드 한 장의 상태. 상세 화면과 같은 explain_state로 판정해 기준이 어긋나지 않는다."""
@@ -54,7 +64,7 @@ class Ops:
         judged = explain_state(raw)
         return {
             "address": self.board.name,
-            "current": describe(raw["current"]) if raw.get("current") else None,
+            "current": self._describe_release(raw["current"]) if raw.get("current") else None,
             "running": bool(raw.get("running")),
             "jetson": raw.get("jetson"),
             "level": judged["level"],
@@ -69,37 +79,40 @@ class Ops:
         status = self.board.call("status", timeout=30)
         runs, history, current = status["runs"], status["history"], status["current"]
         for index, run in enumerate(runs):
-            run["about"] = describe(run["release"]) if run["release"] else None
+            run["about"] = self._describe_release(run["release"]) if run["release"] else None
             run["latest"] = index == 0 and not status.get("unreadable")  # 최신 기록을 못 읽었으면 맨 앞은 그 이전 실행이다
             run["live"] = status["running"] and run["latest"]
             if not run["live"]:
                 run["ended"] = explain_run(run, history)
             self._runs[run["run"]] = run
         for entry in history:
-            entry["about"] = describe(entry["commit"]) if entry["commit"] else None
+            entry["about"] = self._describe_release(entry["commit"]) if entry["commit"] else None
             if not entry["ok"]:
                 entry["meaning"], entry["todo"] = explain_reason(entry["reason"])
-        target = latest()
+        target = self.source.latest()
         mine = app_version()
         back = status["rollback_to"]
         # 되돌아갈 버전이 전에 왜 끝났는지. 고장으로 끝난 버전이면 화면이 미리 알린다
         warning = next((run["ended"]["title"] for run in runs
                         if not run["live"] and run["release"] == back and run["ended"]["level"] == "bad"), None)
         return {
-            **explain_state(status), "running": status["running"], "power_mode": status["power_mode"], "power_modes": status["power_modes"], "jetson": status["jetson"], "current": {**describe(current), "trial": is_trial(current)} if current else None,
-            "rollback_to": {**describe(back), "warning": warning} if back else None,
-            "latest": target, "changes": changes(current, target["commit"]) if current and target else None,
+            **explain_state(status), "running": status["running"], "power_mode": status["power_mode"], "power_modes": status["power_modes"], "jetson": status["jetson"],
+            "current": {**self._describe_release(current), "trial": self.source.is_trial(current)} if current else None,
+            "rollback_to": {**self._describe_release(back), "warning": warning} if back else None,
+            "latest": target, "changes": self.source.changes(current, target["commit"]) if current and target else None,
+            "source": self.source.describe_config(),
             "runs": runs, "history": history[::-1],
             "app": {"number": mine["number"], "commit": mine["commit"]}, "newer_app": newer_app(status.get("apps", []), mine),
             "demo": self.board.demo,
         }
 
-    def read_board(self, commit=None):
+    def read_board(self, commit=None, source=None):
         """보드에 무엇이 깔려 있고 돌릴 수 있는 상태인지. 약 2초 걸려서 화면이 필요할 때만 부른다.
 
         commit은 배포할 버전. 없으면 배포 버튼이 보낼 버전으로 판단한다.
         """
-        program = read_program(commit or (latest() or {}).get("commit"))
+        source = source or self.source
+        program = source.read_program(commit or (source.latest() or {}).get("commit"))
         report = self.board.check()
         ready = self.board.call("preflight", *([program["engine"]] if program["engine"] else []))
         tensorrt = next((item["value"] for item in report["versions"] if item["name"] == "TensorRT"), None)
@@ -157,15 +170,16 @@ class Ops:
             raise BoardError("오래돼서 지워진 실행입니다.")
         run, report = runs[index], self.read_run(run_id)
         before = next((other["release"] for other in runs[index + 1:] if other["release"] not in (None, run["release"])), None)
-        commits = changes(before, run["release"])["added"] if before and run["release"] else None
+        commits = self.source.changes(before, run["release"])["added"] if before and run["release"] else None
         text = handoff.build(run, report, runs, state["history"], self._report or self.read_board(), commits,
-                             read_about(run["release"]))
+                             self.source.read_about(run["release"]))
         return {"question": handoff.suggest_question(run, report), "text": text, "tools": handoff.installed_tools()}
 
     def ask_in_terminal(self, tool, run, text):
         if tool not in handoff.installed_tools():
             raise BoardError("이 노트북에 없는 AI입니다.")
-        handoff.open_terminal(tool, run, text, gzip.decompress(self.read_log(run)), REPO)
+        code_hint = ", ".join(self.source.paths) if self.source.paths else "targets 폴더"
+        handoff.open_terminal(tool, run, text, gzip.decompress(self.read_log(run)), self.source.root, code_hint=code_hint)
 
     def open_terminal(self):
         self.board.open_terminal()
@@ -173,15 +187,17 @@ class Ops:
     def open_editor(self):
         self.board.open_editor()
 
-    def deploy(self, say, target):
+    def deploy(self, say, target, source=None):
         """target은 배포할 커밋. say(문장)로 진행을 알리고, 보드의 결과 기록을 돌려준다."""
         if not target:
             raise BoardError("배포할 버전을 찾지 못했습니다. 저장소를 git clone으로 받았는지 확인하세요.")
+        source = source or self.source  # 배포 도중 다른 요청이 대상을 바꿔도 같은 대상으로 끝까지 진행한다
         commit = target["commit"]
+        release_id = source.release_id(commit)
         app = app_version()
-        check_app(read_program(commit).get("min_app"), app["number"])
+        check_app(source.read_program(commit).get("min_app"), app["number"])
         say("보드를 점검하는 중")
-        report = self.read_board(commit)
+        report = self.read_board(commit, source=source)
         failed = [item for item in report["checks"] if not item["ok"]]
         for item in failed:
             if not item["blocks_deploy"]:
@@ -197,25 +213,26 @@ class Ops:
         if problems:
             raise BoardError("점검에서 막혀 아무것도 바꾸지 않았습니다.\n" + "\n".join(problems))
 
-        if commit not in report["releases"]:
+        if release_id not in report["releases"]:
             say(f"{commit[:7]} 버전을 보내는 중")
-            self.board.send_release(commit, pack(commit))
+            self.board.send_release(release_id, source.pack(commit))
 
         say("버전을 바꾸고 정상인지 확인하는 중")
-        return self.board.call("deploy", commit, json.dumps({item["name"]: item["value"] for item in report["versions"]}),
+        return self.board.call("deploy", release_id, json.dumps({item["name"]: item["value"] for item in report["versions"]}),
                                json.dumps({"number": app["number"], "commit": app["full"]}))
 
     def act(self, action, say, seen=None):
         """seen은 사람이 화면에서 보고 누른 커밋. 그사이 main이 바뀌었으면 보지 않은 것을 배포하지 않는다."""
         if action == "deploy":
+            source = self.source
             say("GitHub에서 main을 확인하는 중")
-            if not fetch():
+            if not source.fetch():
                 say("참고: GitHub에 연결하지 못해 마지막으로 받은 main을 배포합니다.")
-            target = latest()
+            target = source.latest()
             if target and seen and target["commit"] != seen:
                 raise BoardError("누르는 사이에 main이 바뀌어 배포하지 않았습니다.\n"
                                  f"새 버전은 {target['commit'][:7]} {target['subject']}입니다. 내용을 확인하고 다시 누르세요.")
-            return self.deploy(say, target)
+            return self.deploy(say, target, source=source)
         say({"rollback": "이전 버전으로 되돌리는 중", "start": "다시 시작하는 중", "stop": "멈추는 중"}[action])
         return self.board.call(action)
 
@@ -277,7 +294,9 @@ def newer_app(apps, mine):
 
 def summarize(entry):
     """결과 기록을 한 문단으로 바꾼다."""
-    commit = (entry["commit"] or "")[:7]
+    commit_id, _ = parse_release_id(entry["commit"])
+    restored_id, _ = parse_release_id(entry.get("restored"))
+    commit = (commit_id or "")[:7]
     if entry["action"] == "mode" and entry["ok"]:
         return f"전원 모드를 {entry['mode']}로 바꿨습니다. " + (
             "프로그램도 다시 시작했습니다." if commit else "프로그램은 멈춰 있던 그대로입니다.")
@@ -286,7 +305,7 @@ def summarize(entry):
                 "start": f"{commit} 버전을 다시 시작했습니다.", "stop": "멈췄습니다."}[entry["action"]]
     meaning, todo = explain_reason(entry["reason"])
     kind = "원래" if entry["action"] == "rollback" else "이전"
-    after = f"{kind} 버전 {entry['restored'][:7]}(으)로 돌아왔습니다." if entry["restored"] else "프로그램은 멈춰 있습니다."
+    after = f"{kind} 버전 {restored_id[:7]}(으)로 돌아왔습니다." if restored_id else "프로그램은 멈춰 있습니다."
     changed = f"전원 모드는 {entry['mode']}로 바꿨습니다. " if entry["action"] == "mode" else ""
     return f"{changed}{commit} 버전이 정상으로 켜지지 않았습니다. {after}\n{meaning} {todo}\n원문: {entry['reason']}"
 
@@ -311,6 +330,7 @@ def main():
     parser = argparse.ArgumentParser(description="보드에 배포하고 되돌린다")
     parser.add_argument("command", choices=["web", "deploy", "rollback", "status", "start", "stop"])
     parser.add_argument("--board", help="계정@주소. 한 번 적으면 저장한다")
+    parser.add_argument("--target", help="배포 대상(예: jetson, pi). 적지 않으면 보드에 저장된 대상을 쓴다")
     parser.add_argument("--trial", action="store_true", help="deploy와 함께: main 대신 지금 브랜치의 커밋을 배포한다. 자기 보드에서 시험할 때만 쓴다")
     parser.add_argument("--port", type=int, default=8091, help="화면을 열 포트")
     args = parser.parse_args()
@@ -327,14 +347,15 @@ def main():
         address = load_address()
         if not address:
             raise BoardError("보드 주소가 없습니다. --board 계정@주소를 붙여 주세요.")
-        ops = Ops(SshBoard(address))
+        source = BuiltinTarget(args.target) if args.target else source_from_config(get_source(address))
+        ops = Ops(SshBoard(address), source)
         if args.command == "status":
             print_state(ops.read_state())
             return 0
         if args.command == "deploy":
-            if not args.trial and not fetch():
+            if not args.trial and not source.fetch():
                 print("GitHub에 연결하지 못해 마지막으로 받은 main을 배포합니다.")
-            entry = ops.deploy(print, trial() if args.trial else latest())
+            entry = ops.deploy(print, source.trial() if args.trial else source.latest())
         else:
             entry = ops.act(args.command, print)
         print(summarize(entry))

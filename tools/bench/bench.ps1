@@ -19,7 +19,7 @@ if (-not $Out) { $Out = Join-Path $here 'results' }
 New-Item -ItemType Directory -Force $Out | Out-Null
 ssh $Board "mkdir -p ~/bench/models ~/board_check"
 if ($LASTEXITCODE -ne 0) { Write-Host "Cannot connect to $Board"; exit 1 }
-scp -q "$here\bench.py" "$here\..\..\robot\inference.py" "${Board}:bench/"
+scp -q "$here\bench.py" "$here\..\..\targets\jetson\inference.py" "${Board}:bench/"
 if ($LASTEXITCODE -ne 0) { Write-Host 'Copy failed'; exit 1 }
 scp -q "$here\..\board_check\board_check.py" "${Board}:board_check/"
 if ($LASTEXITCODE -ne 0) { Write-Host 'Copy failed'; exit 1 }

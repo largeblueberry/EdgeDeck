@@ -9,6 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import demo
 import ops
+import repo
 
 
 class DemoTest(unittest.TestCase):
@@ -21,7 +22,7 @@ class DemoTest(unittest.TestCase):
             self.assertNotEqual(command[0], "ssh")
             return real_run(command, *arguments, **options)
 
-        for patcher in (patch.object(demo, "WORK_SECONDS", 0), patch.object(ops, "fetch", lambda: True), patch.object(subprocess, "run", no_ssh)):
+        for patcher in (patch.object(demo, "WORK_SECONDS", 0), patch.object(repo, "fetch", lambda **_: True), patch.object(subprocess, "run", no_ssh)):
             patcher.start()
             self.addCleanup(patcher.stop)
         try:
@@ -47,7 +48,7 @@ class DemoTest(unittest.TestCase):
 
     def test_every_button(self):
         board = self.open("ok")
-        old, new = board.read_state()["current"]["commit"], ops.latest()["commit"]
+        old, new = board.read_state()["current"]["commit"], board.source.latest()["commit"]
         self.assertTrue(board.act("deploy", lambda text: None, new)["ok"])
         self.assertEqual(board.read_state()["current"]["commit"], new)
         self.assertEqual(board.read_board()["changes"], [])

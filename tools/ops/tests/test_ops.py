@@ -343,10 +343,14 @@ class PlainProgramTest(unittest.TestCase):
     def test_run_before_a_broken_log_is_not_shown_as_running(self):
         fake = MagicMock(spec=boards.Board)
         fake.demo = False
+        source = MagicMock(spec=ops.DeploySource)
+        source.latest.return_value = None
+        source.describe.side_effect = lambda commit: {"commit": commit, "subject": ""}
+        source.is_trial.return_value = False
+        source.describe_config.return_value = {"id": "jetson", "label": "jetson", "paths": []}
         for unreadable, expected in (("KeyError: 'run'", (False, False)), (None, (True, True))):
             fake.call.return_value = {**status(history=[], runs=[run(run="a")]), "unreadable": unreadable, "rollback_to": None, "power_mode": None, "power_modes": []}
-            with patch.multiple(ops, latest=lambda: None, describe=lambda commit: {"commit": commit}, is_trial=lambda _: False):
-                first = ops.Ops(fake).read_state()["runs"][0]
+            first = ops.Ops(fake, source).read_state()["runs"][0]
             self.assertEqual((first["live"], first["latest"]), expected)
 
 
@@ -408,15 +412,17 @@ class ActivateTest(unittest.TestCase):
 class ActTest(unittest.TestCase):
     def test_only_what_the_person_saw_is_deployed(self):
         target = {"commit": B, "subject": "방금 합친 것"}
-        board = ops.Ops(MagicMock(spec=boards.Board))
-        with patch.object(ops, "fetch", return_value=True) as fetch, patch.object(ops, "latest", return_value=target), \
-                patch.object(board, "deploy") as deploy:
+        source = MagicMock(spec=ops.DeploySource)
+        source.fetch.return_value = True
+        source.latest.return_value = target
+        board = ops.Ops(MagicMock(spec=boards.Board), source)
+        with patch.object(board, "deploy") as deploy:
             with self.assertRaisesRegex(ops.BoardError, "방금 합친 것"):
                 board.act("deploy", lambda text: None, A)
             deploy.assert_not_called()
             board.act("deploy", lambda text: None, B)
             deploy.assert_called_once()
-            self.assertEqual(fetch.call_count, 2)
+            self.assertEqual(source.fetch.call_count, 2)
 
     def test_refused_is_not_unreachable(self):
         for error, unreachable in (("a@b: Permission denied (publickey).", False), ("Host key verification failed.", False),

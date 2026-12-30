@@ -10,16 +10,18 @@ import store
 from boards import SshBoard
 from errors import BoardError
 from ops import Ops
+from sources import default_source_config, source_from_config
 
 SETUP, DEMO, BOARD = "setup", "demo", "board"
 DEMO_BOARDS = (("demo-ok", "예시 Orin Nano (정상)", "ok"), ("demo-crash", "예시 Orin Nano (꺼짐)", "crash"))
 
 
 class Session:
-    def __init__(self, make_board=SshBoard, make_demo=None):
+    def __init__(self, make_board=SshBoard, make_demo=None, make_source=source_from_config):
         self._lock = threading.Lock()
         self._make_board = make_board
         self._make_demo = make_demo
+        self._make_source = make_source
         self._pool = {}
         self._demo_pool = {}
         self._demo_list = []
@@ -65,11 +67,13 @@ class Session:
             mode, active_key = self.mode, self._active_key
             demo_list = list(self._demo_list)
         if mode == DEMO:
-            return [{"address": key, "label": label, "active": key == active_key, "demo": True, "paused": False} for key, label in demo_list]
+            return [{"address": key, "label": label, "active": key == active_key, "demo": True, "paused": False,
+                     "source": default_source_config()} for key, label in demo_list]
         saved = store.load_boards()
         active = active_key if mode == BOARD else store.load_address()
         return [{"address": item["address"], "label": item["label"], "active": item["address"] == active, "demo": False,
-                 "paused": bool(item.get("paused"))} for item in saved]
+                 "paused": bool(item.get("paused")), "source": dict(item["source"]) if item.get("source") else default_source_config()}
+                for item in saved]
 
     def describe(self):
         with self._lock:
@@ -77,11 +81,15 @@ class Session:
             demo_list = dict(self._demo_list)
         if mode == DEMO:
             return {"mode": mode, "board": ops.board.name if ops else "", "address": active_key,
-                    "label": demo_list.get(active_key, ""), "board_count": len(demo_list), "paused": False}
+                    "label": demo_list.get(active_key, ""), "board_count": len(demo_list), "paused": False,
+                    "source": ops.source.describe_config() if ops else default_source_config()}
         saved = store.load_boards()
         entry = next((item for item in saved if item["address"] == active_key), None)
+        source_cfg = (ops.source.describe_config() if ops
+                      else (dict(entry["source"]) if entry and entry.get("source") else default_source_config()))
         return {"mode": mode, "board": ops.board.name if ops else "", "address": active_key or store.load_address(),
-                "label": entry["label"] if entry else "", "board_count": len(saved), "paused": bool(entry and entry.get("paused"))}
+                "label": entry["label"] if entry else "", "board_count": len(saved), "paused": bool(entry and entry.get("paused")),
+                "source": source_cfg}
 
     def is_paused(self, seen=None):
         """지금 보드(또는 snapshot으로 받아 둔 seen)의 연결을 사용자가 해제해 두었나. 해제한 보드에는 접속하지 않는다."""
@@ -94,6 +102,20 @@ class Session:
             if self.mode == DEMO:
                 raise BoardError("예시 보드는 연결을 해제할 수 없습니다.")
         store.set_paused(address, not connected)
+        return self.describe()
+
+    def set_source(self, address, source):
+        """보드의 배포 대상을 바꾼다. 이미 열린 Ops의 source와 환경 캐시도 함께 갱신한다."""
+        with self._lock:
+            if self.mode == DEMO:
+                raise BoardError("예시 보드는 배포 대상을 바꿀 수 없습니다.")
+        saved = store.set_source(address, source)
+        new_source = self._make_source(saved)
+        with self._lock:
+            existing = self._pool.get(address)
+            if existing is not None:
+                existing.source = new_source
+                existing._report = None
         return self.describe()
 
     def use_setup(self):
@@ -126,7 +148,7 @@ class Session:
             existing = self._pool.get(address)
             if existing is not None:
                 return existing
-        created = Ops(self._make_board(address))
+        created = Ops(self._make_board(address), self._make_source(store.get_source(address)))
         with self._lock:
             return self._pool.setdefault(address, created)
 

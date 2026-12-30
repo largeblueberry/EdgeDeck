@@ -1,4 +1,4 @@
-"""보드 없이 노트북에서 돈다: python -m unittest discover robot/tests"""
+"""보드 없이 노트북에서 돈다: python -m unittest discover targets/jetson/tests"""
 import json
 import os
 import sys
@@ -9,7 +9,9 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+JETSON = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(JETSON))
+sys.path.insert(0, str(JETSON.parent / "common"))
 
 import board_state
 from board_state import BoardState

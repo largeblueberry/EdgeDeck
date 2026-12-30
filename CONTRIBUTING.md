@@ -32,11 +32,11 @@ feat/... → (PR) → dev → 보드에서 시험 → (PR) → main → 모두�
 3. 고친 다음 시험을 돌리세요. 보드가 없어도 됩니다
 
    ```powershell
-   python -m unittest discover robot/tests
+   python -m unittest discover targets/jetson/tests
    python -m unittest discover tools/ops/tests
    ```
 
-4. `robot/`을 고쳤으면 커밋한 뒤 자기 보드에서 시험하세요. 여럿이 쓰는 보드라면 먼저 알려 주세요
+4. `targets/`를 고쳤으면 커밋한 뒤 자기 보드에서 시험하세요. 여럿이 쓰는 보드라면 먼저 알려 주세요
 
    ```powershell
    python tools/ops/ops.py deploy --trial
@@ -56,14 +56,14 @@ feat/... → (PR) → dev → 보드에서 시험 → (PR) → main → 모두�
 배포할 때 보드에서 도는 배포 과정(`board_side.py`)은 **누른 사람의 노트북에 있는 것**입니다. 로봇 코드는 언제나 GitHub의 `main`에서 갑니다. 그래서 오래된 앱이 새 로봇 코드를 올리는 일이 생길 수 있습니다.
 
 - 배포 기록에는 어느 앱 버전으로 배포했는지 남습니다. 이 보드에 더 새 앱으로 배포한 적이 있으면 배포 전에 한 번 묻습니다. 막지는 않습니다. 인터넷이 없는 현장에서도 급한 배포는 할 수 있어야 합니다
-- **배포 방식을 바꿨다면** `robot/program.json`에 `"min_app": "새 앱 번호"`를 적으세요. 그보다 오래된 앱은 그 코드를 배포하지 못합니다. 예: 배포 전 안전 검사를 새로 넣었을 때
+- **배포 방식을 바꿨다면** `targets/<대상>/program.json`에 `"min_app": "새 앱 번호"`를 적으세요. 그보다 오래된 앱은 그 코드를 배포하지 못합니다. 예: 배포 전 안전 검사를 새로 넣었을 때 (`robot/program.json`은 `0.7.1` 이하 구버전 앱에 업데이트 안내를 띄우기 위한 호환용 파일입니다)
 - 멈추기, 되돌리기, 다시 시작은 앱 버전과 상관없이 언제나 됩니다
 
 ## 어디를 고치나
 
 - 화면: [`tools/ops/ui`](tools/ops/ui/README.md)
 - 자주 묻는 것: [`docs/FAQ.md`](docs/FAQ.md). 고치면 앱 화면도 바뀝니다
-- 보드에서 도는 프로그램: `robot/`. 하는 일이 바뀌면 `robot/ABOUT.md`도, 필요한 것이 바뀌면 `robot/program.json`도 같이 고쳐 주세요
+- 보드에서 도는 프로그램: `targets/` (`targets/jetson/`, `targets/common/` 등). 하는 일이 바뀌면 해당 폴더의 `ABOUT.md`도, 필요한 것이 바뀌면 `program.json`도 같이 고쳐 주세요
 
 ## 라이선스
 

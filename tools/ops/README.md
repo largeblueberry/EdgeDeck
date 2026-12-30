@@ -101,7 +101,7 @@ L4T, TensorRT, 전원 모드의 팀 기준은 [`board_check.py`](../board_check/
 
 | 보드 | 되는 것 | 안 되는 것 |
 | --- | --- | --- |
-| 라즈베리파이 4 등 Linux 보드 (SSH, systemd, Python 3.8 이상) | 배포, 되돌리기, 상태, 연결 끊김, 실행 기록 분석, 바뀐 버전, 온도와 메모리, 전압 부족(파이만), 성능 측정(CPU, ONNX Runtime) | 전원 모드. 지금 `robot/`의 프로그램은 TensorRT를 써서 배포가 막힙니다 |
+| 라즈베리파이 4 등 Linux 보드 (SSH, systemd, Python 3.8 이상) | 배포, 되돌리기, 상태, 연결 끊김, 실행 기록 분석, 바뀐 버전, 온도와 메모리, 전압 부족(파이만), 성능 측정(CPU, ONNX Runtime) | 전원 모드. 지금 기본 프로그램(`targets/jetson/`)은 TensorRT를 써서 배포가 막힙니다 |
 | MCU (Arduino, ESP32, STM32 등) | Jetson이나 파이에 USB로 꽂으면 보드 환경에 이름이 나옵니다. 배포한 뒤 빠지면 "바뀐 것"에 나옵니다 | 펌웨어 올리기. Arduino IDE, PlatformIO처럼 그 보드의 도구를 쓰세요. 핀(UART, CAN)에 직접 이은 것은 보이지 않습니다 |
 
 Jetson이 아닌 Linux는 WSL에서 배포, 자동 되돌리기, 분석까지 확인했습니다. 실제 라즈베리파이 4에서는 연결과 보드 환경, 카메라가 없을 때의 점검까지 확인했습니다. 파이에 배포하는 것과 MCU는 아직 확인하지 않았습니다.
@@ -110,12 +110,12 @@ Jetson이 아닌 Linux는 WSL에서 배포, 자동 되돌리기, 분석까지 �
 
 ## 자기 프로그램을 배포한다면
 
-`robot/`을 자기 프로그램으로 바꾸세요. 지켜야 할 것은 네 가지입니다.
+`targets/<대상>/`(예: `targets/jetson/`)을 자기 프로그램으로 바꾸세요. 공통 모듈은 `targets/common/`에 있고 배포할 때 같은 폴더로 합쳐집니다. 지켜야 할 것은 네 가지입니다.
 
 - `robot-infer.service`의 `ExecStart`에 실행할 파일을 적으세요
-- 기록은 [`event_log.py`](../../robot/event_log.py)로 남기세요. `start` 하나와 1초마다 `alive`가 있어야 정상으로 켜졌다고 판단합니다
-- `start`에는 `release`를 넣으세요. 배포할 때 코드 옆에 생기는 `RELEASE` 파일의 커밋 번호입니다. 없거나 다르면 "다른 버전이 실행됨"으로 배포가 실패합니다. 읽는 법은 [`infer_node.py`](../../robot/infer_node.py)의 `read_release()`에 있습니다
-- `program.json`의 `needs`에 필요한 것을 적으세요. TensorRT를 쓰지 않으면 `{"needs": []}`로 두세요. 쓴다면 `["tensorrt"]`와 엔진 파일 이름을 적으세요
+- 기록은 [`event_log.py`](../../targets/common/event_log.py)로 남기세요. `start` 하나와 1초마다 `alive`가 있어야 정상으로 켜졌다고 판단합니다
+- `start`에는 `release`를 넣으세요. 배포할 때 코드 옆에 생기는 `RELEASE` 파일의 값입니다. 없거나 다르면 "다른 버전이 실행됨"으로 배포가 실패합니다. 읽는 법은 [`infer_node.py`](../../targets/jetson/infer_node.py)의 `read_release()`에 있습니다
+- `program.json`의 `needs`에 필요한 것을 적으세요. TensorRT를 쓰지 않으면 `{"needs": []}`로 두세요. 쓴다면 `["tensorrt"]`와 엔진 파일 이름을 적으세요 (`robot/program.json`은 `0.7.1` 이하 구버전 앱의 업데이트 안내용 파일입니다)
 
 배포 버튼은 GitHub의 `main`을 보냅니다. 고친 것을 올리는 순서는 [CONTRIBUTING](../../CONTRIBUTING.md)에 있습니다.
 
@@ -123,7 +123,7 @@ Jetson이 아닌 Linux는 WSL에서 배포, 자동 되돌리기, 분석까지 �
 
 서비스는 `/usr/bin/python3`로 돕니다. 가상환경에만 설치한 패키지를 쓴다면 `ExecStart`를 그 가상환경의 Python으로 바꾸세요(예: `%h/venv/bin/python -u ...`). `%h`는 홈 폴더입니다.
 
-[`robot/ABOUT.md`](../../robot/ABOUT.md)에 프로그램이 하는 일을 적고 코드와 함께 커밋하세요. AI에게 물어볼 때 이 설명이 그대로 들어갑니다.
+[`targets/jetson/ABOUT.md`](../../targets/jetson/ABOUT.md)(또는 해당 대상의 `ABOUT.md`)에 프로그램이 하는 일을 적고 코드와 함께 커밋하세요. AI에게 물어볼 때 이 설명이 그대로 들어갑니다.
 
 ## 새 버전 받기
 

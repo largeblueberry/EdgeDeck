@@ -92,7 +92,7 @@ def explain_run(run, history):
         if action:
             title = {"stop": "정상 종료되었습니다", "start": "다시 시작하려고 멈췄습니다", "deploy": "새 버전을 배포하려고 멈췄습니다",
                      "rollback": "이전 버전으로 되돌리려고 멈췄습니다", "mode": "전원 모드를 바꾸려고 멈췄습니다"}[action["action"]]
-            return result("idle", title, "정상적으로 끝났습니다.", evidence=[f"이 앱의 기록: {ACTION_NAMES[action['action']]} {action['commit'][:7]}"])
+            return result("idle", title, "정상적으로 끝났습니다.", evidence=[f"이 앱의 기록: {ACTION_NAMES[action['action']]} {action['commit'].split('-', 1)[0][:7]}"])
         if not run["same_boot"] and run["boot_ended_cleanly"]:
             return result("idle", "보드를 끄거나 다시 켜서 멈췄습니다", "프로그램은 정상적으로 끝났습니다. 보드를 켜도 저절로 시작하지 않는 설정입니다.",
                           "다시 시작하세요.")
@@ -171,7 +171,7 @@ def explain_health(run, older=(), jetson=True):
             "" if enough else "더 줄면 시스템이 프로그램을 강제로 끌 수 있습니다.")
     previous = next((other["release"] for other in older if other["release"] not in (None, run["release"])), None)
     if previous and run["fps"] and run["samples"] >= MIN_SAMPLES:
-        name = f"이전 버전({previous[:7]})과 비교"
+        name = f"이전 버전({previous.split('-', 1)[0][:7]})과 비교"
         best = fastest_comparable(run, [other for other in older if other["release"] == previous], jetson)
         if not best:
             add(name, None, "비교할 수 없음", "속도, 전원 모드, GPU 클럭이 같은 실행 기록이 없습니다.")

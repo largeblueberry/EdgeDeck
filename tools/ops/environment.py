@@ -38,12 +38,16 @@ def check_needs(program, report):
     Jetson에서 TensorRT가 쓸 수 있는 상태인지는 board_check의 "TensorRT (Python)"이 본다. 여기서 또 말하지 않는다.
     """
     check = {"name": "배포할 프로그램", "ok": False}
+    if program.get("missing"):
+        return [{**check, "value": f"main에 아직 이 보드용 프로그램({program['missing']})이 없습니다",
+                 "blocks_deploy": True, "notice": True,
+                 "fix": "보드 상태 보기와 카메라 점검은 그대로 쓸 수 있습니다. 이 보드용 프로그램이 main에 올라오면 배포할 수 있습니다."}]
     if "tensorrt" in program["needs"] and not report["jetson"]:
         return [{**check, "value": "Jetson용입니다. 이 보드에서는 돌지 않습니다", "blocks_deploy": True, "notice": True,
                  "fix": "보드 상태 보기와 카메라 점검은 그대로 쓸 수 있습니다. 이 보드용 프로그램이 준비되면 배포할 수 있습니다."}]
     unknown = [name for name in program["needs"] if name != "tensorrt"]
     return [{**check, "value": f"{', '.join(unknown)}. 이 도구가 확인할 줄 모르는 이름", "blocks_deploy": False,
-             "fix": "보드에 있는지 직접 확인하세요. 잘못 적었다면 robot/program.json을 고치세요."}] if unknown else []
+             "fix": "보드에 있는지 직접 확인하세요. 잘못 적었다면 program.json을 고치세요."}] if unknown else []
 
 
 def check_linger(linger):

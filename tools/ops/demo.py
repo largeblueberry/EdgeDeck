@@ -67,7 +67,7 @@ class DemoBoard(Board):
 
     def __init__(self, scene="ok"):
         self.scene, self.opened, self.mode = scene, time.time(), "25W"
-        commits = repo.git("log", "-3", "--format=%h", "--abbrev=10", repo.MAIN, "--", repo.DEPLOYED).split()
+        commits = repo.git("log", "-3", "--format=%h", "--abbrev=10", repo.MAIN, "--", "targets/jetson", "targets/common", "robot").split()
         if len(commits) < 3:
             raise BoardError("예시에 쓸 커밋을 찾지 못했습니다. 저장소를 git clone으로 받았는지 확인하세요.")
         _, self.current, old = commits  # 가장 새것은 남겨 둔다. 배포 버튼을 눌러 볼 수 있다

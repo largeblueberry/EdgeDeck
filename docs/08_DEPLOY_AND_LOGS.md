@@ -37,7 +37,7 @@ logs   ◀─ 5. 기록 가져와 합치기 ───── logs/<실행 번호>
 
 3번과 4번은 보드 안에서 한 번에 한다. 도중에 네트워크가 끊겨도 어중간한 상태로 남지 않는다.
 
-프로그램이 필요한 것은 [`robot/program.json`](../robot/program.json)에 적고, 배포할 때 보드가 가진 것과 맞춰 본다. Android 매니페스트의 `<uses-feature>`와 같다. Jetson이 아닌 보드에서는 Jetson에만 있는 점검과 화면을 뺀다.
+프로그램이 필요한 것은 [`targets/jetson/program.json`](../targets/jetson/program.json)(대상별 `program.json`)에 적고, 배포할 때 보드가 가진 것과 맞춰 본다. Android 매니페스트의 `<uses-feature>`와 같다. Jetson이 아닌 보드에서는 Jetson에만 있는 점검과 화면을 뺀다. (`robot/program.json`은 `0.7.1` 이하 앱의 업데이트 안내용으로 남겨 둔다.)
 
 모델과 엔진은 크고 Git에 없으므로 `shared/models`에 두고 버전끼리 함께 쓴다.
 
@@ -172,7 +172,7 @@ ROS 2가 아직 없으므로, 무작위 입력으로 YOLO를 30 FPS로 돌리고
 
 | 순서 | 만들 것 | 막히면 |
 | --- | --- | --- |
-| 1 (완료) | 기록 형식과 처음 올릴 프로그램: [`robot/`](../robot) | `seq`, `alive`만 남기고 줄인다 |
+| 1 (완료) | 기록 형식과 처음 올릴 프로그램: [`targets/jetson/`](../targets/jetson) · [`targets/common/`](../targets/common) (구 `robot/`) | `seq`, `alive`만 남기고 줄인다 |
 | 2 (완료) | 배포와 되돌리기: [`tools/ops/`](../tools/ops) | 자동 되돌리기 대신 되돌리는 명령을 따로 둔다 |
 | 3 (완료) | 지금 잘 도는지와 왜 멈췄는지 보여 주기. 기록 전체 받기 | |
 

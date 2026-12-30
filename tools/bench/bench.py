@@ -192,7 +192,7 @@ def to_timeline(runs, samples, start, end, step=30):
 
 
 def measure_paced(engine, seconds, fps, cpu_load):
-    from inference import Inference  # 저장소의 robot/inference.py. bench.ps1이 함께 복사한다. bench_cpu.py는 쓰지 않는다
+    from inference import Inference  # 저장소의 targets/jetson/inference.py. bench.ps1이 함께 복사한다. bench_cpu.py는 쓰지 않는다
 
     overcurrent = read_overcurrent()
     with Monitor() as monitor:

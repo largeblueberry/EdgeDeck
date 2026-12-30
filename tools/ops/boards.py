@@ -14,6 +14,7 @@ from pathlib import Path
 import editor
 import paths
 from errors import BoardError, Unreachable
+from sources import is_release_id
 
 BOARD_SIDE = Path(__file__).with_name("board_side.py")
 BOARD_CHECK = paths.CODE / "tools" / "board_check" / "board_check.py"
@@ -147,8 +148,11 @@ class SshBoard(Board):
         return self._script(BOARD_CHECK, ["--camera"], 90)
 
     def send_release(self, commit, archive):
+        if not is_release_id(commit):
+            raise BoardError(f"배포 버전 이름이 올바르지 않습니다: {commit}")
+        quoted = shlex.quote(commit)
         receive = (f"set -e; cd ~/robot/releases; new=$(mktemp -d .new-XXXXXX); trap 'rm -rf \"$new\"' EXIT; "
-                   f"tar -x -C \"$new\"; echo {commit} > \"$new/RELEASE\"; mv -T \"$new\" {commit}")
+                   f"tar -x -C \"$new\"; printf '%s\\n' {quoted} > \"$new/RELEASE\"; mv -T \"$new\" {quoted}")
         result = self.ssh(receive, archive, timeout=60)
         if result.returncode != 0:
             raise BoardError("보내지 못했습니다. 돌던 버전은 그대로입니다.\n" + result.stderr.decode("utf-8", "replace").strip())

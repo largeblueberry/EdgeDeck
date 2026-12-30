@@ -1,9 +1,9 @@
-"""저장소에서 무엇을 배포할지, 이 앱을 새로 받을지 정한다.
+"""Git 실행과 앱 자가 업데이트를 담당한다.
 
-배포하는 것은 언제나 GitHub의 main이다. 노트북이 어느 브랜치에 있는지는 상관없다. 시험할 때만 지금 커밋을 보낸다.
+보드별 배포 대상(targets/jetson, targets/pi 등)의 세부 로직은 sources.py(DeploySource)가 맡는다.
+기존 호출부와 시험 호환을 위해 기본 대상(jetson)용 래퍼 함수도 함께 제공한다.
 """
 import functools
-import json
 import os
 import subprocess
 import threading
@@ -14,7 +14,7 @@ from errors import BoardError
 
 REPO = paths.CODE
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-DEPLOYED = "robot"  # 이 폴더만 보드로 간다
+DEPLOYED = "targets/jetson"  # 기본 배포 대상 폴더 (하위 호환용)
 APP_PATHS = ("tools", "docs/FAQ.md")  # 이 앱의 코드와 앱이 보여 주는 글. 이것이 바뀌어야 앱 업데이트를 알린다
 MAIN = "origin/main"
 HOME = "https://github.com/largeblueberry/EdgeDeck"  # 의견을 받는 곳. 복사해 간 저장소에서도 여기로 모은다
@@ -25,9 +25,10 @@ _fetching = threading.Lock()  # 창이 둘이면 동시에 부른다. git은 동
 _checked = None  # GitHub에서 main을 새로 받았나. 아직 안 해 봤으면 None
 
 
-def git(*arguments, binary=False, timeout=None):
+def git(*arguments, binary=False, timeout=None, folder=None):
+    target_dir = folder if folder is not None else REPO
     try:
-        result = subprocess.run(["git", "-C", str(REPO), *arguments], capture_output=True, timeout=timeout,
+        result = subprocess.run(["git", "-C", str(target_dir), *arguments], capture_output=True, timeout=timeout,
                                 creationflags=NO_WINDOW, env={**os.environ, **NEVER_ASK})
     except FileNotFoundError:
         raise BoardError("Git이 설치되어 있지 않습니다.") from None
@@ -38,19 +39,18 @@ def git(*arguments, binary=False, timeout=None):
     return result.stdout if binary else result.stdout.decode("utf-8", "replace").strip()
 
 
-def succeeds(*arguments):
+def succeeds(*arguments, folder=None):
     try:
-        git(*arguments)
+        git(*arguments, folder=folder)
         return True
     except BoardError:
         return False
 
 
 @functools.lru_cache(maxsize=None)  # 커밋의 제목은 바뀌지 않는다
-def describe(commit):
-    """커밋의 제목과 만든 사람. 이 노트북에 없는 커밋이면 그렇다고 알린다."""
+def _describe_cached(commit, repo_str):
     try:
-        subject, author, date, body = git("log", "-1", "--format=%s%x00%an%x00%cI%x00%b", commit, "--").split("\0")
+        subject, author, date, body = git("log", "-1", "--format=%s%x00%an%x00%cI%x00%b", commit, "--", folder=repo_str).split("\0")
         if subject.startswith("Merge pull request") and body.strip():
             subject = body.strip().splitlines()[0]  # GitHub는 PR 제목을 본문에 넣는다
     except BoardError:
@@ -58,86 +58,73 @@ def describe(commit):
     return {"commit": commit, "subject": subject, "author": author, "date": date}
 
 
-def subjects(range_, *paths):
-    return [f"{line[:7]} {line[8:]}" for line in git("log", "--no-merges", "--format=%h %s", "--abbrev=7", range_, "--", *paths).splitlines()]
+def describe(commit, folder=None):
+    """커밋의 제목과 만든 사람. 이 노트북에 없는 커밋이면 그렇다고 알린다."""
+    return dict(_describe_cached(commit, str(folder if folder is not None else REPO)))
 
 
-@functools.lru_cache(maxsize=None)
-def changes(old, new):
-    """보드로 가는 폴더만 비교한다. (내용이 같은지, 새로 들어가는 커밋, 빠지는 커밋)"""
-    try:
-        same = git("rev-parse", f"{old}:{DEPLOYED}") == git("rev-parse", f"{new}:{DEPLOYED}")
-        return {"same": same, "added": subjects(f"{old}..{new}", DEPLOYED), "removed": subjects(f"{new}..{old}", DEPLOYED)}
-    except BoardError:  # 다른 사람이 배포한, 이 노트북에 없는 커밋
-        return {"same": False, "added": None, "removed": None}
+describe.cache_clear = _describe_cached.cache_clear
 
 
-def read_about(release):
-    """그 버전의 프로그램 설명. 지금 것을 쓰면 예전 실행을 잘못 설명한다."""
-    try:
-        return git("show", f"{release}:{DEPLOYED}/ABOUT.md") if release else None
-    except BoardError:  # 설명을 쓰기 전의 버전이거나 이 노트북에 없는 커밋
-        return None
+def subjects(range_, *paths_, folder=None):
+    return [f"{line[:7]} {line[8:]}" for line in git("log", "--no-merges", "--format=%h %s", "--abbrev=7", range_, "--", *paths_, folder=folder).splitlines()]
 
 
-def read_program(commit):
-    """그 버전의 프로그램이 무엇을 필요로 하는지(robot/program.json)."""
-    try:
-        wanted = json.loads(git("show", f"{commit}:{DEPLOYED}/program.json"))
-        needs, engine, min_app = wanted.get("needs", []), wanted.get("engine"), wanted.get("min_app")
-        # 엔진은 폴더 없이 이름만 적는다. 보드의 다른 파일을 가리키지 못하게 한다
-        if not isinstance(needs, list) or engine is not None and Path(engine).name != engine:
-            raise ValueError
-        if min_app is not None and not version_tuple(min_app):
-            raise ValueError
-        return {"needs": [str(name) for name in needs], "engine": engine, "min_app": min_app}
-    except BoardError:  # 이 파일이 생기기 전의 버전. 모두 TensorRT로 추론했다
-        return {"needs": ["tensorrt"], "engine": "yolo26n_fp16.engine", "min_app": None}
-    except (ValueError, AttributeError, TypeError):
-        raise BoardError('robot/program.json을 읽을 수 없습니다. {"needs": ["tensorrt"], "engine": "파일 이름", "min_app": "0.1.0"} 모양인지 확인하세요. '
-                         "min_app은 없어도 됩니다.") from None
-
-
-def is_trial(commit):
-    """main에 없는 커밋인지. 이 노트북이 모르는 커밋은 판단하지 않는다."""
-    return succeeds("cat-file", "-e", f"{commit}^{{commit}}") and not succeeds("merge-base", "--is-ancestor", commit, MAIN)
-
-
-# --- 배포할 것 ---
-
-def fetch():
-    """GitHub의 main을 새로 받는다. 현장처럼 인터넷이 없으면 마지막으로 받은 것을 쓴다."""
+def fetch(folder=None, remote="origin", branch="main"):
+    """원격 브랜치를 새로 받는다. 현장처럼 인터넷이 없으면 마지막으로 받은 것을 쓴다."""
     global _checked
     with _fetching:
         try:
-            git("fetch", "--quiet", "origin", "main", timeout=FETCH_SECONDS)
-            _checked = True
+            git("fetch", "--quiet", remote, branch, timeout=FETCH_SECONDS, folder=folder)
+            ok = True
         except BoardError:
-            _checked = False
-        return _checked
+            ok = False
+        if folder is None or Path(folder) == Path(REPO):
+            _checked = ok
+        return ok
+
+
+# --- 기본 대상(jetson) 호환 래퍼: 새 코드는 sources.DeploySource를 직접 쓴다 ---
+
+def _default_source():
+    from sources import BuiltinTarget
+    return BuiltinTarget()
+
+
+def changes(old, new):
+    return _default_source().changes(old, new)
+
+
+def _clear_changes_cache():
+    from sources import clear_caches
+    clear_caches()
+
+
+changes.cache_clear = _clear_changes_cache
+
+
+def read_about(release):
+    return _default_source().read_about(release)
+
+
+def read_program(commit):
+    return _default_source().read_program(commit)
+
+
+def is_trial(commit):
+    return _default_source().is_trial(commit)
 
 
 def latest():
-    """배포할 커밋. 저장소를 git clone으로 받지 않았으면 None."""
-    try:
-        # waiting: 지금 브랜치에만 있어서 이번 배포에 들어가지 않는 커밋. 올린 줄 알고 예전 것을 배포하지 않게 알린다
-        return {**describe(git("rev-parse", "--short=10", MAIN)), "checked": _checked,
-                "branch": git("rev-parse", "--abbrev-ref", "HEAD"), "waiting": subjects(f"{MAIN}..HEAD", DEPLOYED)}
-    except BoardError:
-        return None
+    return _default_source().latest()
 
 
 def trial():
-    """main에 합치기 전에 보드에서 시험할 커밋: 지금 브랜치의 마지막 커밋."""
-    uncommitted = git("-c", "core.quotePath=false", "status", "--porcelain", "--", DEPLOYED).splitlines()
-    if uncommitted:
-        raise BoardError("커밋하지 않은 파일이 있어 배포하지 않았습니다: " + ", ".join(line.split(maxsplit=1)[1] for line in uncommitted))
-    return describe(git("rev-parse", "--short=10", "HEAD"))
+    return _default_source().trial()
 
 
 def pack(commit):
-    # autocrlf가 켜져 있으면 묶을 때 줄 끝이 윈도우 방식으로 바뀐다
-    return git("-c", "core.autocrlf=false", "archive", "--format=tar", commit, DEPLOYED, binary=True)
+    return _default_source().pack(commit)
 
 
 # --- 이 앱 ---
@@ -195,7 +182,7 @@ def main_version():
 def find_update():
     """main을 쓰는 사람에게만 알린다. 다른 브랜치에 있으면 개발하는 중이므로 건드리지 않는다.
 
-    new는 앱이 바뀐 커밋만이다(APP_PATHS). robot/만 바뀌었으면 앱을 다시 켤 일이 없다. 그 버전은 배포할 새 버전으로 보인다.
+    new는 앱이 바뀐 커밋만이다(APP_PATHS). 배포 대상 폴더만 바뀌었으면 앱을 다시 켤 일이 없다.
     """
     nothing = {"new": [], "blocked": "", "checked": True}
     if not fetch():

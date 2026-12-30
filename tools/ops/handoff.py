@@ -63,7 +63,7 @@ def points_table(report):
 def build(run, report, runs, history, board, commits, program):
     """질문을 뺀 나머지 글. commits는 바로 앞 버전에서 보드 코드가 바뀐 커밋 제목들, 모르면 None.
 
-    program은 그 버전의 robot/ABOUT.md. 프로그램을 만든 사람이 코드와 함께 고치므로 이 도구는 내용을 모른다.
+    program은 그 버전의 ABOUT.md. 프로그램을 만든 사람이 코드와 함께 고치므로 이 도구는 내용을 모른다.
     """
     about = run["about"] or {"commit": "모름", "subject": ""}
     sections = ["아래는 로봇 보드에서 돈 프로그램의 실행 하나를 도구가 요약한 것입니다. 기록에서 확인된 사실만 있고 원인 추측은 넣지 않았습니다.",
@@ -113,7 +113,7 @@ def build(run, report, runs, history, board, commits, program):
     if others:
         sections.append("## 같은 보드의 다른 실행 (걸린 시간은 각 실행의 마지막 약 45초)\n" + table(
             ["시작", "버전", "전원 모드", "돈 시간(초)", "평균 ms", "느릴 때 ms", "켠 직후를 뺀 놓친 장면", "끝"],
-            [[moment(other["started_ts"], "%m-%d %H:%M"), (other["release"] or "?")[:7], other["power_mode"], round(other["seconds"]),
+            [[moment(other["started_ts"], "%m-%d %H:%M"), (other["release"] or "?").split("-", 1)[0][:7], other["power_mode"], round(other["seconds"]),
               other["mean_ms"], other["p99_ms"], other["skipped_after_warmup"],
               "돌고 있음" if other["live"] else other["ended"]["title"]] for other in others]))
     if report:
@@ -130,10 +130,10 @@ def installed_tools():
     return [name for name in TOOLS if shutil.which(name)]
 
 
-def open_terminal(tool, run, text, raw, folder):
+def open_terminal(tool, run, text, raw, folder, code_hint="targets 폴더"):
     """글과 원본 기록을 파일로 두고 새 터미널에서 AI를 연다. 글은 명령줄에 넣지 않는다. 길고 따옴표가 섞여 있다.
 
-    AI는 저장소(folder)에서 연다. robot 폴더의 코드를 볼 수 있어야 한다. 글은 앱 폴더가 아니라 데이터 폴더에 둔다.
+    AI는 저장소(folder)에서 연다. 배포 대상 코드를 볼 수 있어야 한다. 글은 앱 폴더가 아니라 데이터 폴더에 둔다.
     """
     place = paths.ask()
     place.mkdir(parents=True, exist_ok=True)
@@ -143,7 +143,7 @@ def open_terminal(tool, run, text, raw, folder):
     question, log = place / f"{run}.md", place / f"{run}.jsonl"
     question.write_text(text, encoding="utf-8")
     log.write_bytes(raw)
-    prompt = (f"{question.as_posix()} 파일을 읽고 맨 위의 질문에 답해 주세요. 더 필요하면 원본 기록 {log.as_posix()}과 robot 폴더의 코드를 보세요. "
+    prompt = (f"{question.as_posix()} 파일을 읽고 맨 위의 질문에 답해 주세요. 더 필요하면 원본 기록 {log.as_posix()}과 {code_hint}의 코드를 보세요. "
               "파일을 고치거나 보드에 접속하지 마세요.")
     allow = [ALLOW_FOLDER[tool], str(place)] if tool in ALLOW_FOLDER else []
     subprocess.Popen([shutil.which(tool), *TOOLS[tool], *allow, prompt], cwd=folder, creationflags=NEW_CONSOLE)

@@ -13,8 +13,9 @@ import time
 
 import paths
 from errors import BoardError
+from sources import default_source_config, normalize_source_config
 
-FORMAT = 2  # 1: board 하나, 2: boards 목록 + 지금 선택한 board
+FORMAT = 3  # 1: board 하나, 2: boards 목록 + 지금 선택한 board, 3: 보드별 배포 대상(source) 추가
 _lock = threading.RLock()  # 동시에 두 요청이 설정을 고칠 때 한쪽이 덮어쓰지 않게 막는다
 
 
@@ -50,8 +51,18 @@ def _read(path):
     return data
 
 
+def _normalize_source_entry(raw):
+    """저장된 source 필드가 유효하면 표준 dict를, 없거나 손상됐으면 None을 돌려준다."""
+    if raw is None:
+        return None
+    try:
+        return normalize_source_config(raw)
+    except BoardError:
+        return None
+
+
 def _normalize(data):
-    """format 1({"board": 주소})과 format 2({"board", "boards"})를 같은 모양으로 맞춘다."""
+    """format 1({"board": 주소}), format 2, format 3({"board", "boards": [..., "source"]})을 같은 모양으로 맞춘다."""
     boards, seen = [], set()
     raw_boards = data.get("boards") if isinstance(data.get("boards"), list) else []
     for item in raw_boards:
@@ -61,8 +72,10 @@ def _normalize(data):
         if not is_address(address) or address in seen:
             continue
         seen.add(address)
+        source = _normalize_source_entry(item.get("source"))
         boards.append({"address": address, "label": str(item.get("label") or "").strip()[:40],
-                       **({"paused": True} if item.get("paused") is True else {})})
+                       **({"paused": True} if item.get("paused") is True else {}),
+                       **({"source": source} if source is not None else {})})
     active = str(data.get("board") or "").strip()
     if is_address(active) and active not in seen:
         boards.insert(0, {"address": active, "label": ""})
@@ -154,6 +167,27 @@ def set_paused(address, paused):
         if paused:
             entry["paused"] = True
         write_whole(paths.settings(), json.dumps(current, ensure_ascii=False, indent=2))
+
+
+def get_source(address):
+    """보드의 배포 소스 설정. 지정하지 않은 보드(format 1·2 포함)는 기본 jetson 대상을 돌려준다."""
+    entry = find_board(address)
+    return dict(entry["source"]) if entry and entry.get("source") else default_source_config()
+
+
+def set_source(address, source):
+    """보드의 배포 소스 설정을 저장한다. None이면 기본값으로 되돌린다."""
+    clean = None if source is None else normalize_source_config(source)
+    with _lock:
+        current = _normalize(load_raw())
+        entry = next((item for item in current["boards"] if item["address"] == address), None)
+        if entry is None:
+            raise BoardError("목록에 없는 보드입니다.")
+        entry.pop("source", None)
+        if clean is not None:
+            entry["source"] = clean
+        write_whole(paths.settings(), json.dumps(current, ensure_ascii=False, indent=2))
+        return dict(clean) if clean is not None else default_source_config()
 
 
 def remove_board(address):
