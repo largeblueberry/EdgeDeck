@@ -319,6 +319,7 @@ class SessionTest(unittest.TestCase):
             self.connector._state["running"] = True
         for path, body in (("/api/update", {}), ("/api/session", {"mode": "demo"}), ("/api/connect", {"address": "me@192.168.0.11"}),
                            ("/api/boards/remove", {"address": "a@b"}), ("/api/boards/connection", {"address": "a@b"}),
+                           ("/api/boards/source", {"address": "a@b", "target": "pi"}),
                            ("/api/delete-run", {"run": "1"}), ("/api/mode", {"mode": "25W", "password": "x"}), ("/api/do/deploy", {"commit": "a"}),
                            ("/api/do/rollback", {}), ("/api/do/start", {}), ("/api/do/stop", {})):
             status, answer = self.request(path, body)
@@ -329,6 +330,47 @@ class SessionTest(unittest.TestCase):
         self.assertEqual(self.request("/api/boards/connection", {"address": "a@192.168.0.9", "connected": ""})[0], 400)
         self.request("/api/session", {"mode": "demo"})
         self.assertEqual(self.request("/api/boards/connection", {"address": "demo-ok", "connected": ""})[0], 400)
+
+    def test_board_source_endpoint_validates_and_guards_busy_or_moved(self):
+        import store
+        import time
+        a, b = "jetson@192.168.0.50", "pi@192.168.0.51"
+        self.request("/api/session", {"mode": "demo"})
+        self.assertEqual(self.request("/api/boards/source", {"address": "demo-ok", "target": "pi"})[0], 400)
+        self.request("/api/session", {"mode": "setup"})
+        self.session.add_board(a, "Orin Nano")
+        self.session.add_board(b, "Pi 4", select=True)
+
+        self.assertEqual(self.request("/api/boards/source", {"address": b, "target": "pi"}, header=False)[0], 403)
+        self.assertEqual(self.request("/api/boards/source", {"address": b, "target": "unknown"})[0], 400)
+        self.assertEqual(self.request("/api/boards/source", {"address": "none@1.2.3.4", "target": "pi"})[0], 400)
+        # 다른 창에서 보드를 바꿨으면 412로 거절
+        self.assertEqual(self.request("/api/boards/source", {"address": a, "target": "pi"}, board=a)[0], 412)
+
+        status, body = self.request("/api/boards/source", {"address": b, "target": "pi"})
+        self.assertEqual((status, body["source"]["id"]), (200, "pi"))
+        self.assertEqual(store.get_source(b), {"kind": "builtin", "target": "pi"})
+        self.assertEqual(self.session.current()[1].source.id, "pi")
+
+        # 작업 진행 중에는 대상 변경을 막는다(409)
+        with self.job._lock:
+            self.job._state["running"] = True
+        try:
+            self.assertEqual(self.request("/api/boards/source", {"address": b, "target": "jetson"})[0], 409)
+        finally:
+            with self.job._lock:
+                self.job._state["running"] = False
+
+        # seen_source가 다르면 배포를 거절한다 (리뷰 5)
+        self.assertEqual(self.request("/api/do/deploy", {"commit": "a" * 10, "source": "jetson"})[0], 202)
+        for _ in range(50):
+            job = self.request("/api/job")[1]
+            if not job["running"]:
+                break
+            time.sleep(0.02)
+        self.assertEqual(job["ok"], False)
+        self.assertIn("배포 대상이 바뀌어", job["message"])
+        self.session.current()[1].board.send_release.assert_not_called()
 
 
 class BundledPythonTest(unittest.TestCase):

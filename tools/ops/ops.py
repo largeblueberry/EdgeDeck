@@ -221,10 +221,13 @@ class Ops:
         return self.board.call("deploy", release_id, json.dumps({item["name"]: item["value"] for item in report["versions"]}),
                                json.dumps({"number": app["number"], "commit": app["full"]}))
 
-    def act(self, action, say, seen=None):
-        """seen은 사람이 화면에서 보고 누른 커밋. 그사이 main이 바뀌었으면 보지 않은 것을 배포하지 않는다."""
+    def act(self, action, say, seen=None, seen_source=None):
+        """seen과 seen_source는 사람이 화면에서 보고 누른 커밋과 대상. 그사이 main이나 대상이 바뀌었으면 배포하지 않는다."""
         if action == "deploy":
             source = self.source
+            if seen_source and seen_source != source.id:
+                raise BoardError("누르는 사이에 배포 대상이 바뀌어 배포하지 않았습니다.\n"
+                                 f"지금 대상은 {source.label}입니다. 내용을 확인하고 다시 누르세요.")
             say("GitHub에서 main을 확인하는 중")
             if not source.fetch():
                 say("참고: GitHub에 연결하지 못해 마지막으로 받은 main을 배포합니다.")

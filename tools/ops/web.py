@@ -251,6 +251,8 @@ def make_handler(session, port, job, pages, restart, connector):
                 return self.remove_board()
             if self.path == "/api/boards/connection":
                 return self.change_connection()
+            if self.path == "/api/boards/source":
+                return self.change_source()
             if self.path == "/api/camera":
                 return self.check_camera()
             if self.path == "/api/delete-run":
@@ -274,7 +276,7 @@ def make_handler(session, port, job, pages, restart, connector):
                     return self.reply(202, {"error": ""})
                 if self.path == "/api/mode":
                     mode, password = self.read_body("mode", "password")
-                seen = self.read_body("commit")[0] if action == "deploy" else None
+                seen, seen_source = self.read_body("commit", "source", optional=("commit", "source")) if action == "deploy" else (None, None)
             except NotNow as error:
                 return self.reply(error.status, {"error": str(error), error.flag: True})
             except BoardError as error:
@@ -284,7 +286,7 @@ def make_handler(session, port, job, pages, restart, connector):
             if self.path == "/api/mode":
                 work = lambda say: ops.change_mode(mode, password, say)
             elif action in ACTIONS:
-                work = lambda say: ops.act(action, say, seen)
+                work = lambda say: ops.act(action, say, seen or None, seen_source or None)
             else:
                 return self.reply(404, {"error": "없는 동작"})
             started = job.start(work)
@@ -353,6 +355,20 @@ def make_handler(session, port, job, pages, restart, connector):
                 self.reply(200, session.set_connected(address, connected.lower() in ("true", "1")))
             except BoardError as error:
                 self.reply(400, {"error": str(error)})
+
+        def change_source(self):
+            if self.refuse_while_busy():
+                return
+            try:
+                address, target = self.read_body("address", "target")
+                wanted = self.headers.get("X-Board")
+                if wanted is not None and unquote(wanted) != session.active_key():
+                    raise OtherBoard("다른 창에서 보드를 바꿔서 실행하지 않았습니다. 지금 보드를 확인하고 다시 누르세요.")
+                self.reply(200, session.set_source(address, {"kind": "builtin", "target": target}))
+            except NotNow as error:
+                return self.reply(error.status, {"error": str(error), error.flag: True})
+            except BoardError as error:
+                return self.reply(400, {"error": str(error)})
 
         def check_camera(self):
             try:

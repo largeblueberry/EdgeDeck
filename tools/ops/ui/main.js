@@ -2,7 +2,7 @@
 import * as api from "./api.js";
 import { connect, follow as followConnect } from "./connect.js";
 import * as connection from "./connection.js";
-import { $, appLabel, commitText } from "./parts.js";
+import { $, appLabel, commitText, commitTextWithTarget } from "./parts.js";
 import * as askScreen from "./screens/ask.js";
 import * as boardScreen from "./screens/board.js";
 import * as boardsScreen from "./screens/boards.js";
@@ -24,6 +24,7 @@ const app = {
   offline: null,  // 상태를 읽지 못한 이유 { title, detail }
   openedRun: null,  // 자세히 보고 있는 실행의 번호
   busy: false,    // 배포처럼 오래 걸리는 일을 하는 중
+  switchingTarget: "",  // 배포 대상을 바꾸고 새 상태를 받아 오는 중
 };
 const EDITOR_OPENED = "VS Code에서 보드의 홈 폴더를 엽니다. 처음이면 준비에 몇 분 걸릴 수 있고, 보드 종류를 물으면 Linux를 고르세요.\n"
   + "열어 두면 보드 메모리를 약 650 MB 쓰고, 창을 닫아도 한동안 남습니다. 성능은 열기 전이나 보드를 다시 켠 뒤에 재세요.\n"
@@ -40,7 +41,7 @@ function draw() {
   document.body.classList.toggle("setup", choosing());
   header.draw(app);
   if (state && !offline) {
-    statusScreen.draw(state, busy, app.board);
+    statusScreen.draw(state, busy || Boolean(app.switchingTarget), app.board, app.session, app.switchingTarget);
     boardScreen.drawMode(state, busy);
     runsScreen.draw(state);
     measureScreen.draw(state, busy);
@@ -261,13 +262,39 @@ function olderAppQuestion({ app: mine, newer_app: newer }) {
 const boardName = () => app.session?.label || app.session?.board || "";
 
 function act(action) {
+  const back = app.state.rollback_to;
+  const diffTarget = back?.source && app.state.source?.id && back.source !== app.state.source.id
+    ? `\n주의: 지금 선택한 대상(${app.state.source.id})과 다른 대상(${back.source})의 버전입니다.` : "";
   const question = {
-    rollback: () => `${boardName()}\n${commitText(app.state.rollback_to)}\n\n이 버전으로 되돌릴까요?`,
+    rollback: () => `${boardName()}\n${commitTextWithTarget(back)}${diffTarget}\n\n이 버전으로 되돌릴까요?`,
     stop: () => `${boardName()}\n\n이 보드에서 도는 프로그램을 멈출까요?`,
-    deploy: app.state.newer_app && (() => olderAppQuestion(app.state)),  // 묻기만 한다. 막는 것은 robot/program.json의 min_app뿐이다
+    deploy: app.state.newer_app && (() => olderAppQuestion(app.state)),  // 묻기만 한다. 막는 것은 program.json의 min_app뿐이다
   }[action];
-  const seen = app.state.latest?.commit;  // 지금 화면에 보이는 것만 배포한다
-  if (!question || confirm(question())) start(() => api.startAction(action, seen)).then(() => { if (action === "deploy") refreshBoard(); });  // 비교할 기준이 바뀐다
+  const seen = app.state.latest?.commit;  // 지금 화면에 보이는 커밋과 대상만 배포한다
+  const seenSource = app.state.source?.id;
+  if (!question || confirm(question())) start(() => api.startAction(action, seen, seenSource)).then(() => { if (action === "deploy") refreshBoard(); });  // 비교할 기준이 바뀐다
+}
+
+async function changeTarget(target) {
+  if (app.busy || app.switchingTarget || !app.session?.address) return;
+  const version = sessionVersion;
+  app.switchingTarget = target;
+  draw();
+  try {
+    const next = await api.setBoardSource(app.session.address, target);
+    if (version !== sessionVersion) return;
+    app.session = next;
+    settingsScreen.load();
+    await Promise.all([refresh(), refreshBoard()]);
+  } catch (error) {
+    if (version !== sessionVersion) return;
+    showFailure(error, "배포 대상을 바꾸지 못했습니다.");
+  } finally {
+    if (version === sessionVersion) {
+      app.switchingTarget = "";
+      draw();
+    }
+  }
 }
 
 async function changeMode(mode, password) {
@@ -329,7 +356,7 @@ async function resumeConnect() {
 /** 첫 화면, 예시, 내 보드 사이를 옮겼다. 옛 보드의 값은 버리고 새 보드로 다시 읽는다. */
 function sessionChanged(session, targetHash = "#status") {
   sessionVersion += 1;
-  Object.assign(app, { session, state: null, board: null, offline: null, openedRun: null });
+  Object.assign(app, { session, state: null, board: null, offline: null, openedRun: null, switchingTarget: "" });
   $("job").hidden = true;
   if (session.mode !== "setup" && targetHash) location.hash = targetHash;
   connection.reset();
@@ -347,7 +374,7 @@ let keepNotice = false;  // 앱이 스스로 화면을 옮기면서 띄운 안�
 // 개발용으로 켠 창을 구분한다. 정식 앱(8091)의 제목은 그대로 둔다. web.py가 그 제목으로 열린 창을 찾는다
 if (location.port !== "8091") document.title += " (Dev)";
 
-statusScreen.listen(act);
+statusScreen.listen(act, changeTarget);
 boardsScreen.listen({
   onSelect: session => sessionChanged(session, "#board"),  // 카드를 누르면 기존 보드 환경 상세 화면을 재활용한다
   onSession: session => {

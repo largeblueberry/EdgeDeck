@@ -413,14 +413,18 @@ class ActTest(unittest.TestCase):
     def test_only_what_the_person_saw_is_deployed(self):
         target = {"commit": B, "subject": "방금 합친 것"}
         source = MagicMock(spec=ops.DeploySource)
+        source.id, source.label = "jetson", "jetson"
         source.fetch.return_value = True
         source.latest.return_value = target
         board = ops.Ops(MagicMock(spec=boards.Board), source)
         with patch.object(board, "deploy") as deploy:
             with self.assertRaisesRegex(ops.BoardError, "방금 합친 것"):
-                board.act("deploy", lambda text: None, A)
+                board.act("deploy", lambda text: None, A, "jetson")
             deploy.assert_not_called()
-            board.act("deploy", lambda text: None, B)
+            with self.assertRaisesRegex(ops.BoardError, "배포 대상이 바뀌어"):
+                board.act("deploy", lambda text: None, B, "pi")
+            deploy.assert_not_called()
+            board.act("deploy", lambda text: None, B, "jetson")
             deploy.assert_called_once()
             self.assertEqual(source.fetch.call_count, 2)
 

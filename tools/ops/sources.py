@@ -90,8 +90,8 @@ def normalize_source_config(config):
     kind = str(config.get("kind") or "builtin").strip()
     if kind == "builtin":
         target = str(config.get("target") or DEFAULT_TARGET).strip()
-        if not TARGET_NAME_RE.fullmatch(target):
-            raise BoardError(f"배포 대상 이름 형식이 올바르지 않습니다: {target}")
+        if not TARGET_NAME_RE.fullmatch(target) or target not in BUILTIN_TARGETS:
+            raise BoardError(f"지원하지 않는 배포 대상입니다: {target} (가능한 대상: {', '.join(BUILTIN_TARGETS)})")
         return {"kind": "builtin", "target": target}
     raise BoardError(f"지원하지 않는 배포 대상 종류입니다: {kind}")
 

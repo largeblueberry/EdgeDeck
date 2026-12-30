@@ -39,15 +39,20 @@ export function pair(name, value, className = "") {
   return div;
 }
 
+const TARGET_LABELS = { jetson: "Jetson (추론)", pi: "라즈베리파이 (기본)" };
+export const targetLabel = id => TARGET_LABELS[id] || id || "";
+
 export const commitText = about => `${about.commit.slice(0, 7)} ${about.subject}`;
+export const commitTextWithTarget = about => `${about.source ? `[${about.source}] ` : ""}${commitText(about)}`;
 
 /** 목록에서 쓰는 한 줄. 넘치면 …로 자르고, 전체 메시지는 마우스를 올리거나 자세히 열면 보인다. */
 export function commitLine(about) {
   const p = document.createElement("p"), subject = document.createElement("span"), id = document.createElement("span");
   p.className = "commit small dim";
-  p.title = commitText(about);
+  p.title = commitTextWithTarget(about);
   subject.textContent = about.subject.replace(/^(feat|fix|docs|chore|refactor|test|style|perf|build|ci|revert)(\([^)]*\))?!?:\s*/i, "");
-  id.textContent = about.commit.slice(0, 7);
+  const short = about.commit.slice(0, 7);
+  id.textContent = about.source ? `${about.source} · ${short}` : short;
   p.append(subject, id);
   return p;
 }

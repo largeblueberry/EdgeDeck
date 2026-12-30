@@ -1,6 +1,6 @@
 // 설정: 이 앱의 버전과 새 버전, 보드 주소와 터미널. 보드에 연결되지 않아도 열린다.
 import { findUpdate, loadSettings, openTerminal } from "../api.js";
-import { $, pair, updateTitle } from "../parts.js";
+import { $, pair, targetLabel, updateTitle } from "../parts.js";
 import { show as showUpdate } from "./update.js";
 
 let readApp, settings = null;
@@ -31,7 +31,11 @@ function draw() {
     pair("받는 곳", !app ? "모름" : app.branch === "main" ? "main (나눠 주는 버전)" : `${app.branch} 브랜치 (개발용, 자동 업데이트 안 함)`),
   );
   const demo = settings?.mode === "demo" || readApp().session?.mode === "demo";
-  $("board-facts").replaceChildren(pair("주소", demo ? "예시 보드 (연결 안 함)" : settings?.address || "모름"));
+  const targetId = settings?.source?.target || settings?.source?.id || "jetson";
+  $("board-facts").replaceChildren(
+    pair("주소", demo ? "예시 보드 (연결 안 함)" : settings?.address || "모름"),
+    pair("배포 대상", targetLabel(targetId)),
+  );
   const paused = Boolean(settings?.paused);
   $("terminal").disabled = !settings || demo || paused;
   $("terminal-about").textContent = demo ? "예시 화면에서는 열 수 없습니다."

@@ -10,7 +10,7 @@ import store
 from boards import SshBoard
 from errors import BoardError
 from ops import Ops
-from sources import default_source_config, source_from_config
+from sources import BUILTIN_TARGETS, default_source_config, source_from_config
 
 SETUP, DEMO, BOARD = "setup", "demo", "board"
 DEMO_BOARDS = (("demo-ok", "예시 Orin Nano (정상)", "ok"), ("demo-crash", "예시 Orin Nano (꺼짐)", "crash"))
@@ -82,14 +82,15 @@ class Session:
         if mode == DEMO:
             return {"mode": mode, "board": ops.board.name if ops else "", "address": active_key,
                     "label": demo_list.get(active_key, ""), "board_count": len(demo_list), "paused": False,
-                    "source": ops.source.describe_config() if ops else default_source_config()}
+                    "source": ops.source.describe_config() if ops else default_source_config(),
+                    "targets": list(BUILTIN_TARGETS)}
         saved = store.load_boards()
         entry = next((item for item in saved if item["address"] == active_key), None)
         source_cfg = (ops.source.describe_config() if ops
                       else (dict(entry["source"]) if entry and entry.get("source") else default_source_config()))
         return {"mode": mode, "board": ops.board.name if ops else "", "address": active_key or store.load_address(),
                 "label": entry["label"] if entry else "", "board_count": len(saved), "paused": bool(entry and entry.get("paused")),
-                "source": source_cfg}
+                "source": source_cfg, "targets": list(BUILTIN_TARGETS)}
 
     def is_paused(self, seen=None):
         """지금 보드(또는 snapshot으로 받아 둔 seen)의 연결을 사용자가 해제해 두었나. 해제한 보드에는 접속하지 않는다."""
@@ -199,20 +200,20 @@ class Session:
             demo_pool = dict(self._demo_pool)
 
         def probe(item):
-            address, label = item["address"], item["label"]
+            address, label, source = item["address"], item["label"], item["source"]
             if item["paused"]:  # 사용자가 해제했다. 접속하지 않는다
-                return {"address": address, "label": label, "active": item["active"], "reachable": False, "paused": True,
+                return {"address": address, "label": label, "active": item["active"], "source": source, "reachable": False, "paused": True,
                         "level": "idle", "summary": "연결 해제됨", "detail": "", "current": None, "running": False, "jetson": None, "demo": False}
             ops = demo_pool[address] if mode == DEMO else self._get_or_create_ops(address)
             try:
                 brief = ops.read_brief()
-                return {**brief, "address": address, "label": label, "active": item["active"]}
+                return {**brief, "address": address, "label": label, "active": item["active"], "source": source}
             except BoardError as error:
-                return {"address": address, "label": label, "active": item["active"], "reachable": False,
+                return {"address": address, "label": label, "active": item["active"], "source": source, "reachable": False,
                         "level": "bad", "summary": "연결 안 됨", "detail": str(error),
                         "current": None, "running": False, "jetson": None, "demo": mode == DEMO}
             except Exception as error:  # 보드 하나의 예상 못 한 답 때문에 다른 보드까지 안 보이면 안 된다
-                return {"address": address, "label": label, "active": item["active"], "reachable": True,
+                return {"address": address, "label": label, "active": item["active"], "source": source, "reachable": True,
                         "level": "bad", "summary": "상태를 읽지 못했습니다", "detail": f"{type(error).__name__}: {error}",
                         "current": None, "running": False, "jetson": None, "demo": mode == DEMO}
 
