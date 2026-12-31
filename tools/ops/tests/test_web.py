@@ -372,6 +372,72 @@ class SessionTest(unittest.TestCase):
         self.assertIn("배포 대상이 바뀌어", job["message"])
         self.session.current()[1].board.send_release.assert_not_called()
 
+    def test_external_git_source_api_rechecks_busy_and_moved_after_sync_and_fetches(self):
+        """Step 2-1: 외부 Git 설정 저장·거절, sync 도중 409/412 재검사, /api/source/fetch 동작을 검증한다."""
+        import sources
+        import store
+
+        a, b = "jetson@192.168.0.50", "pi@192.168.0.51"
+        self.session.add_board(a, "Orin Nano")
+        self.session.add_board(b, "Pi 4", select=True)
+
+        # 주소·토큰 오류는 sync 전 400으로 거절되고 설정을 바꾸지 않는다
+        for bad in (
+            {"kind": "git", "url": "https://user:token@github.com/team/repo.git", "branch": "main", "subdir": "pi"},
+            {"kind": "git", "url": "-oProxyCommand=x", "branch": "main", "subdir": ""},
+            {"kind": "git", "url": "https://github.com/team/repo.git", "branch": "-bad", "subdir": ""},
+            {"kind": "git", "url": "https://github.com/team/repo.git", "branch": "main", "subdir": "../pi"},
+        ):
+            self.assertEqual(self.request("/api/boards/source", {"address": b, "source": bad})[0], 400, bad)
+        self.assertEqual(store.get_source(b), {"kind": "builtin", "target": "jetson"})
+
+        valid = {"kind": "git", "url": "https://github.com/team/factory.git", "branch": "main", "subdir": "pi"}
+
+        # 재검토 4: sync가 도는 동안 배포(Job)가 시작되면 저장하지 않고 409를 돌려준다
+        def start_job_during_sync(self_src):
+            with self.job._lock:
+                self.job._state["running"] = True
+
+        try:
+            with patch.object(sources.ExternalGitSource, "sync", start_job_during_sync):
+                self.assertEqual(self.request("/api/boards/source", {"address": b, "source": valid})[0], 409)
+            self.assertEqual(store.get_source(b), {"kind": "builtin", "target": "jetson"})
+        finally:
+            with self.job._lock:
+                self.job._state["running"] = False
+
+        # 재검토 4: sync가 도는 동안 다른 창이 보드를 바꾸면 저장하지 않고 412를 돌려준다
+        def switch_board_during_sync(self_src):
+            self.session.use_board(a, save=False)
+
+        with patch.object(sources.ExternalGitSource, "sync", switch_board_during_sync):
+            status, body = self.request("/api/boards/source", {"address": b, "source": valid}, board=b)
+            self.assertEqual((status, body.get("moved")), (412, True))
+        self.assertEqual(store.get_source(b), {"kind": "builtin", "target": "jetson"})
+
+        # 다시 b를 선택하고 정상 저장
+        self.session.use_board(b, save=False)
+        with patch.object(sources.ExternalGitSource, "sync", return_value="1234567890"):
+            status, body = self.request("/api/boards/source", {"address": b, "source": valid})
+        self.assertEqual(status, 200)
+        self.assertEqual(body["source"]["kind"], "git")
+        self.assertEqual(body["source"]["label"], "factory/pi")
+        self.assertEqual(store.get_source(b), valid)
+
+        # /api/source/fetch: 외부 저장소면 fetch 실행, 내부 대상이면 fetch 안 함, 다른 창이면 412
+        self.assertEqual(self.request("/api/source/fetch", {}, board=a)[0], 412)
+        with patch.object(sources.ExternalGitSource, "fetch", return_value=True) as ext_fetch, \
+                patch.object(sources.ExternalGitSource, "latest", return_value={"commit": "1234567890", "subject": "ok"}):
+            status, fetched = self.request("/api/source/fetch", {})
+            self.assertEqual((status, fetched["external"], fetched["fetched"]), (200, True, True))
+            ext_fetch.assert_called_once()
+
+        self.session.use_board(a, save=False)
+        with patch.object(sources.BuiltinTarget, "fetch") as builtin_fetch:
+            status, fetched = self.request("/api/source/fetch", {})
+            self.assertEqual((status, fetched["external"], fetched["fetched"]), (200, False, False))
+            builtin_fetch.assert_not_called()
+
 
 class BundledPythonTest(unittest.TestCase):
     """설치 파일의 Python은 실행한 파일의 폴더를 모듈 경로에 넣지 않는다(python314._pth). -I가 같은 조건을 만든다.

@@ -27,8 +27,9 @@ from ending import describe_ending
 from environment import changes_text, check_engine, check_linger, check_logs, check_needs, find_changes, plain_fix
 from errors import BoardError, Unreachable  # noqa: F401  화면과 명령줄이 여기서 가져간다
 from explain import explain_now, explain_reason, explain_run, explain_state
-from repo import app_version, git, is_newer_app, version_tuple
-from sources import BuiltinTarget, DeploySource, effective_source_id, parse_release_id, source_from_config
+from repo import app_version, describe as repo_describe, git, is_newer_app, version_tuple
+from sources import (BrokenSource, BuiltinTarget, DeploySource, effective_source_id,
+                     find_cached_repo_for_source, parse_release_id, resolve_source_label, source_from_config)
 from store import get_source, load_address, save_address
 
 # board_check 항목 중 배포를 막는 것: 이대로는 돌지 못하는 것만. 팀 기준과 다른 것은 알리기만 한다
@@ -55,8 +56,25 @@ class Ops:
         commit, source_id = parse_release_id(release_id)
         if not commit:
             return None
-        return {**self.source.describe(commit), "release_id": release_id,
-                "source": effective_source_id(source_id), "legacy": source_id is None}
+        eff_source = effective_source_id(source_id)
+        source_label = self.source.label if eff_source == self.source.id else resolve_source_label(eff_source)
+        info = self.source.describe(commit)
+        if info.get("subject") == "(이 노트북에 없는 커밋)" and eff_source != self.source.id:
+            other_repo = find_cached_repo_for_source(eff_source)
+            if other_repo is not None and other_repo != self.source.root:
+                info = repo_describe(commit, folder=other_repo)
+        return {**info, "release_id": release_id, "source": eff_source, "source_label": source_label, "legacy": source_id is None}
+
+    def refresh_source(self):
+        """외부 저장소일 때만 원격 브랜치를 새로 받는다. 내부 대상은 /api/update가 같은 저장소를 받는다."""
+        source = self.source
+        if not getattr(source, "is_external", False):
+            return {"fetched": False, "external": False, "checked": None}
+        ok = source.fetch()
+        err = getattr(source, "last_error", None)
+        kind = getattr(source, "last_error_kind", None)
+        return {"fetched": ok, "external": True, "checked": ok, "latest": source.latest(),
+                **({"error": err, "error_kind": kind} if not ok and isinstance(err, str) and err else {})}
 
     def read_brief(self):
         """보드 현황 카드 한 장의 상태. 상세 화면과 같은 explain_state로 판정해 기준이 어긋나지 않는다."""
@@ -189,9 +207,11 @@ class Ops:
 
     def deploy(self, say, target, source=None):
         """target은 배포할 커밋. say(문장)로 진행을 알리고, 보드의 결과 기록을 돌려준다."""
-        if not target:
-            raise BoardError("배포할 버전을 찾지 못했습니다. 저장소를 git clone으로 받았는지 확인하세요.")
         source = source or self.source  # 배포 도중 다른 요청이 대상을 바꿔도 같은 대상으로 끝까지 진행한다
+        if isinstance(source, BrokenSource):
+            raise BoardError(source.reason)
+        if not target:
+            raise BoardError("배포할 버전을 찾지 못했습니다. 저장소 연결과 브랜치 설정을 확인하세요.")
         commit = target["commit"]
         release_id = source.release_id(commit)
         app = app_version()
@@ -222,18 +242,26 @@ class Ops:
                                json.dumps({"number": app["number"], "commit": app["full"]}))
 
     def act(self, action, say, seen=None, seen_source=None):
-        """seen과 seen_source는 사람이 화면에서 보고 누른 커밋과 대상. 그사이 main이나 대상이 바뀌었으면 배포하지 않는다."""
+        """seen과 seen_source는 사람이 화면에서 보고 누른 커밋과 대상. 그사이 브랜치나 대상이 바뀌었으면 배포하지 않는다."""
         if action == "deploy":
             source = self.source
+            if isinstance(source, BrokenSource):
+                raise BoardError(source.reason)
             if seen_source and seen_source != source.id:
                 raise BoardError("누르는 사이에 배포 대상이 바뀌어 배포하지 않았습니다.\n"
                                  f"지금 대상은 {source.label}입니다. 내용을 확인하고 다시 누르세요.")
-            say("GitHub에서 main을 확인하는 중")
+            branch = source.branch if isinstance(getattr(source, "branch", None), str) and source.branch else "main"
+            remote = source.remote_label if isinstance(getattr(source, "remote_label", None), str) and source.remote_label else "GitHub"
+            say(f"{remote}에서 {branch} 브랜치를 확인하는 중")
             if not source.fetch():
-                say("참고: GitHub에 연결하지 못해 마지막으로 받은 main을 배포합니다.")
+                err_kind = getattr(source, "last_error_kind", None)
+                err_msg = getattr(source, "last_error", None)
+                if err_kind not in (None, "network") and isinstance(err_msg, str) and err_msg:
+                    raise BoardError(err_msg)
+                say(f"참고: {remote}에 연결하지 못해 마지막으로 받은 {branch} 브랜치를 배포합니다.")
             target = source.latest()
             if target and seen and target["commit"] != seen:
-                raise BoardError("누르는 사이에 main이 바뀌어 배포하지 않았습니다.\n"
+                raise BoardError(f"누르는 사이에 {branch} 브랜치가 바뀌어 배포하지 않았습니다.\n"
                                  f"새 버전은 {target['commit'][:7]} {target['subject']}입니다. 내용을 확인하고 다시 누르세요.")
             return self.deploy(say, target, source=source)
         say({"rollback": "이전 버전으로 되돌리는 중", "start": "다시 시작하는 중", "stop": "멈추는 중"}[action])
@@ -320,7 +348,8 @@ def print_state(state):
             print("  " + text)
     for check in state["health"]:
         print(f"  {'·' if check['ok'] is None else '✔' if check['ok'] else '✘'} {check['name']}: {check['value']}  {check['meaning']}")
-    for label, about in (("지금 버전", state["current"]), ("되돌아갈 버전", state["rollback_to"]), ("배포할 버전(main)", state["latest"])):
+    branch = (state.get("source") or {}).get("branch") or "main"
+    for label, about in (("지금 버전", state["current"]), ("되돌아갈 버전", state["rollback_to"]), (f"배포할 버전({branch})", state["latest"])):
         print(f"  {label}: " + (f"{about['commit'][:7]} {about['subject']}" if about else "없음"))
     print("지난 실행")
     for run in state["runs"]:
@@ -357,7 +386,13 @@ def main():
             return 0
         if args.command == "deploy":
             if not args.trial and not source.fetch():
-                print("GitHub에 연결하지 못해 마지막으로 받은 main을 배포합니다.")
+                err_kind = getattr(source, "last_error_kind", None)
+                err_msg = getattr(source, "last_error", None)
+                if err_kind not in (None, "network") and isinstance(err_msg, str) and err_msg:
+                    raise BoardError(err_msg)
+                remote = source.remote_label or "원격 저장소"
+                branch = source.branch or "main"
+                print(f"{remote}에 연결하지 못해 마지막으로 받은 {branch} 브랜치를 배포합니다.")
             entry = ops.deploy(print, source.trial() if args.trial else source.latest())
         else:
             entry = ops.act(args.command, print)

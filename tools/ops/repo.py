@@ -3,9 +3,9 @@
 보드별 배포 대상(targets/jetson, targets/pi 등)의 세부 로직은 sources.py(DeploySource)가 맡는다.
 기존 호출부와 시험 호환을 위해 기본 대상(jetson)용 래퍼 함수도 함께 제공한다.
 """
-import functools
 import os
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -19,24 +19,106 @@ APP_PATHS = ("tools", "docs/FAQ.md")  # 이 앱의 코드와 앱이 보여 주�
 MAIN = "origin/main"
 HOME = "https://github.com/largeblueberry/EdgeDeck"  # 의견을 받는 곳. 복사해 간 저장소에서도 여기로 모은다
 FETCH_SECONDS = 8
-NEVER_ASK = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never"}  # 로그인 창이 떠서 멈춰 있지 않게 한다
+CLONE_SECONDS = 45
+NEVER_ASK = {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "LC_ALL": "C"}  # 로그인 창과 번역으로 동작이 달라지지 않게 한다
 
-_fetching = threading.Lock()  # 창이 둘이면 동시에 부른다. git은 동시에 받으면 한쪽이 실패한다
+_repo_locks_guard = threading.Lock()
+_repo_locks = {}  # 저장소 폴더별 잠금. 팀 저장소의 긴 clone이 앱 업데이트 확인을 막지 않는다
 _checked = None  # GitHub에서 main을 새로 받았나. 아직 안 해 봤으면 None
 
 
-def git(*arguments, binary=False, timeout=None, folder=None):
-    target_dir = folder if folder is not None else REPO
+class GitCommandError(BoardError):
+    """Git 실패의 원문 stderr와 시간 초과 여부를 함께 담는다. 기존 호출부는 BoardError로 그대로 받는다."""
+
+    def __init__(self, message, stderr="", timed_out=False):
+        super().__init__(message)
+        self.stderr = stderr
+        self.timed_out = timed_out
+
+
+def repo_lock(folder=None):
+    """저장소 폴더 하나에 대한 잠금을 돌려준다."""
+    key = str(Path(folder if folder is not None else REPO).resolve())
+    with _repo_locks_guard:
+        lock = _repo_locks.get(key)
+        if lock is None:
+            lock = threading.Lock()
+            _repo_locks[key] = lock
+        return lock
+
+
+def _read_core_ssh_command():
+    """사용자가 git config에 core.sshCommand를 따로 두었으면 읽는다."""
     try:
-        result = subprocess.run(["git", "-C", str(target_dir), *arguments], capture_output=True, timeout=timeout,
+        result = subprocess.run(["git", "config", "--get", "core.sshCommand"], capture_output=True, timeout=3,
                                 creationflags=NO_WINDOW, env={**os.environ, **NEVER_ASK})
+    except (FileNotFoundError, subprocess.TimeoutExpired, OSError):
+        return ""
+    return result.stdout.decode("utf-8", "replace").strip() if result.returncode == 0 else ""
+
+
+def build_ssh_command(env_command=None, core_command=None):
+    """사용자의 GIT_SSH_COMMAND / core.sshCommand를 유지하면서 BatchMode와 ConnectTimeout만 보탠다."""
+    base = (env_command if env_command is not None else os.environ.get("GIT_SSH_COMMAND", "")).strip()
+    if not base:
+        base = (core_command if core_command is not None else _read_core_ssh_command()).strip()
+    if not base:
+        base = "ssh"
+    lower = base.lower()
+    extra = []
+    if "batchmode" not in lower:
+        extra.append("-o BatchMode=yes")
+    if "connecttimeout" not in lower:
+        extra.append("-o ConnectTimeout=10")
+    return f"{base} {' '.join(extra)}" if extra else base
+
+
+def _git_env(with_ssh=False):
+    env = {**os.environ, **NEVER_ASK}
+    if with_ssh:
+        env["GIT_SSH_COMMAND"] = build_ssh_command()
+    return env
+
+
+def _kill_process_tree(proc):
+    """시간 초과 시 Windows의 자식 프로세스(git-remote-https 등)까지 함께 종료해 파이프 대기를 막는다."""
+    if sys.platform == "win32":
+        try:
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                           capture_output=True, timeout=5, creationflags=NO_WINDOW)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
+def git(*arguments, binary=False, timeout=None, folder=None, with_ssh=False):
+    cmd = ["git", *arguments] if folder is False else ["git", "-C", str(folder if folder is not None else REPO), *arguments]
+    try:
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                creationflags=NO_WINDOW, env=_git_env(with_ssh=with_ssh))
     except FileNotFoundError:
-        raise BoardError("Git이 설치되어 있지 않습니다.") from None
+        raise GitCommandError("Git이 설치되어 있지 않습니다.") from None
+    try:
+        stdout, stderr_bytes = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise BoardError("GitHub가 응답하지 않습니다.") from None
-    if result.returncode != 0:
-        raise BoardError("Git 오류: " + result.stderr.decode("utf-8", "replace").strip())
-    return result.stdout if binary else result.stdout.decode("utf-8", "replace").strip()
+        _kill_process_tree(proc)
+        try:
+            proc.communicate(timeout=1)
+        except (subprocess.TimeoutExpired, OSError):
+            for pipe in (proc.stdout, proc.stderr):
+                if pipe is not None:
+                    try:
+                        pipe.close()
+                    except OSError:
+                        pass
+        raise GitCommandError("원격 저장소가 응답하지 않습니다.", timed_out=True) from None
+    if proc.returncode != 0:
+        stderr = stderr_bytes.decode("utf-8", "replace").strip()
+        raise GitCommandError("Git 오류: " + stderr, stderr=stderr)
+    return stdout if binary else stdout.decode("utf-8", "replace").strip()
 
 
 def succeeds(*arguments, folder=None):
@@ -47,35 +129,43 @@ def succeeds(*arguments, folder=None):
         return False
 
 
-@functools.lru_cache(maxsize=None)  # 커밋의 제목은 바뀌지 않는다
-def _describe_cached(commit, repo_str):
+_describe_cache = {}  # 성공한 커밋 조회만 기억한다. 나중에 fetch로 들어올 커밋의 실패는 기억하지 않는다
+
+
+def describe(commit, folder=None):
+    """커밋의 제목과 만든 사람. 이 노트북에 없는 커밋이면 그렇다고 알린다."""
+    repo_str = str(folder if folder is not None else REPO)
+    key = (commit, repo_str)
+    if key in _describe_cache:
+        return dict(_describe_cache[key])
     try:
         subject, author, date, body = git("log", "-1", "--format=%s%x00%an%x00%cI%x00%b", commit, "--", folder=repo_str).split("\0")
         if subject.startswith("Merge pull request") and body.strip():
             subject = body.strip().splitlines()[0]  # GitHub는 PR 제목을 본문에 넣는다
     except BoardError:
         return {"commit": commit, "subject": "(이 노트북에 없는 커밋)", "author": "", "date": ""}
-    return {"commit": commit, "subject": subject, "author": author, "date": date}
+    found = {"commit": commit, "subject": subject, "author": author, "date": date}
+    _describe_cache[key] = found
+    return dict(found)
 
 
-def describe(commit, folder=None):
-    """커밋의 제목과 만든 사람. 이 노트북에 없는 커밋이면 그렇다고 알린다."""
-    return dict(_describe_cached(commit, str(folder if folder is not None else REPO)))
-
-
-describe.cache_clear = _describe_cached.cache_clear
+describe.cache_clear = _describe_cache.clear
 
 
 def subjects(range_, *paths_, folder=None):
-    return [f"{line[:7]} {line[8:]}" for line in git("log", "--no-merges", "--format=%h %s", "--abbrev=7", range_, "--", *paths_, folder=folder).splitlines()]
+    args = ["log", "--no-merges", "--format=%h %s", "--abbrev=7", range_]
+    clean = [path for path in paths_ if path]
+    if clean:
+        args.extend(["--", *clean])
+    return [f"{line[:7]} {line[8:]}" for line in git(*args, folder=folder).splitlines()]
 
 
 def fetch(folder=None, remote="origin", branch="main"):
     """원격 브랜치를 새로 받는다. 현장처럼 인터넷이 없으면 마지막으로 받은 것을 쓴다."""
     global _checked
-    with _fetching:
+    with repo_lock(folder):
         try:
-            git("fetch", "--quiet", remote, branch, timeout=FETCH_SECONDS, folder=folder)
+            git("fetch", "--quiet", remote, branch, timeout=FETCH_SECONDS, folder=folder, with_ssh=True)
             ok = True
         except BoardError:
             ok = False

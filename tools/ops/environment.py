@@ -38,10 +38,23 @@ def check_needs(program, report):
     Jetson에서 TensorRT가 쓸 수 있는 상태인지는 board_check의 "TensorRT (Python)"이 본다. 여기서 또 말하지 않는다.
     """
     check = {"name": "배포할 프로그램", "ok": False}
-    if program.get("missing"):
-        return [{**check, "value": f"main에 아직 이 보드용 프로그램({program['missing']})이 없습니다",
+    if program.get("broken"):
+        return [{**check, "value": program["broken"],
                  "blocks_deploy": True, "notice": True,
-                 "fix": "보드 상태 보기와 카메라 점검은 그대로 쓸 수 있습니다. 이 보드용 프로그램이 main에 올라오면 배포할 수 있습니다."}]
+                 "fix": "보드 상태 보기와 카메라 점검은 그대로 쓸 수 있습니다. 배포 대상을 다시 설정하세요."}]
+    if program.get("not_fetched"):
+        return [{**check, "value": "저장소를 아직 받지 않았습니다",
+                 "blocks_deploy": True, "notice": True,
+                 "fix": "보드 상태 보기와 카메라 점검은 그대로 쓸 수 있습니다. 배포 대상을 다시 확인하거나 저장소를 받은 뒤 배포하세요."}]
+    if program.get("missing"):
+        branch = program.get("branch") or "main"
+        return [{**check, "value": f"{branch} 브랜치에 아직 이 보드용 프로그램({program['missing']})이 없습니다",
+                 "blocks_deploy": True, "notice": True,
+                 "fix": f"보드 상태 보기와 카메라 점검은 그대로 쓸 수 있습니다. 이 보드용 프로그램이 {branch} 브랜치에 올라오면 배포할 수 있습니다."}]
+    if program.get("missing_service"):
+        return [{**check, "value": f"실행 파일({program['missing_service']})이 없습니다",
+                 "blocks_deploy": True, "notice": True,
+                 "fix": "보드 상태 보기와 카메라 점검은 그대로 쓸 수 있습니다. 배포 폴더에 robot-infer.service를 넣은 뒤 배포하세요."}]
     if "tensorrt" in program["needs"] and not report["jetson"]:
         return [{**check, "value": "Jetson용입니다. 이 보드에서는 돌지 않습니다", "blocks_deploy": True, "notice": True,
                  "fix": "보드 상태 보기와 카메라 점검은 그대로 쓸 수 있습니다. 이 보드용 프로그램이 준비되면 배포할 수 있습니다."}]

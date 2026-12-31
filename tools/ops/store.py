@@ -52,13 +52,13 @@ def _read(path):
 
 
 def _normalize_source_entry(raw):
-    """저장된 source 필드가 유효하면 표준 dict를, 없거나 손상됐으면 None을 돌려준다."""
+    """저장된 source 필드가 유효하면 표준 dict를 돌려준다. 읽지 못하는 값은 없애지 않고 그대로 보존한다."""
     if raw is None:
         return None
     try:
         return normalize_source_config(raw)
     except BoardError:
-        return None
+        return raw
 
 
 def _normalize(data):
@@ -170,9 +170,15 @@ def set_paused(address, paused):
 
 
 def get_source(address):
-    """보드의 배포 소스 설정. 지정하지 않은 보드(format 1·2 포함)는 기본 jetson 대상을 돌려준다."""
+    """보드의 배포 소스 설정. 지정하지 않은 보드(format 1·2 포함)는 기본 jetson 대상을 돌려준다.
+
+    읽지 못하는 외부 설정이 저장되어 있으면 jetson으로 바꾸지 않고 그대로 돌려주어 배포를 막게 한다.
+    """
     entry = find_board(address)
-    return dict(entry["source"]) if entry and entry.get("source") else default_source_config()
+    if entry and "source" in entry and entry["source"] is not None:
+        raw = entry["source"]
+        return dict(raw) if isinstance(raw, dict) else raw
+    return default_source_config()
 
 
 def set_source(address, source):

@@ -10,7 +10,7 @@ import store
 from boards import SshBoard
 from errors import BoardError
 from ops import Ops
-from sources import BUILTIN_TARGETS, default_source_config, source_from_config
+from sources import BUILTIN_TARGETS, default_source_config, normalize_source_config, source_from_config
 
 SETUP, DEMO, BOARD = "setup", "demo", "board"
 DEMO_BOARDS = (("demo-ok", "예시 Orin Nano (정상)", "ok"), ("demo-crash", "예시 Orin Nano (꺼짐)", "crash"))
@@ -72,7 +72,9 @@ class Session:
         saved = store.load_boards()
         active = active_key if mode == BOARD else store.load_address()
         return [{"address": item["address"], "label": item["label"], "active": item["address"] == active, "demo": False,
-                 "paused": bool(item.get("paused")), "source": dict(item["source"]) if item.get("source") else default_source_config()}
+                 "paused": bool(item.get("paused")),
+                 "source": (self._make_source(item["source"]).describe_config()
+                            if "source" in item and item["source"] is not None else default_source_config())}
                 for item in saved]
 
     def describe(self):
@@ -87,7 +89,8 @@ class Session:
         saved = store.load_boards()
         entry = next((item for item in saved if item["address"] == active_key), None)
         source_cfg = (ops.source.describe_config() if ops
-                      else (dict(entry["source"]) if entry and entry.get("source") else default_source_config()))
+                      else (self._make_source(entry["source"]).describe_config()
+                            if entry and "source" in entry and entry["source"] is not None else default_source_config()))
         return {"mode": mode, "board": ops.board.name if ops else "", "address": active_key or store.load_address(),
                 "label": entry["label"] if entry else "", "board_count": len(saved), "paused": bool(entry and entry.get("paused")),
                 "source": source_cfg, "targets": list(BUILTIN_TARGETS)}
@@ -105,19 +108,36 @@ class Session:
         store.set_paused(address, not connected)
         return self.describe()
 
-    def set_source(self, address, source):
-        """보드의 배포 대상을 바꾼다. 이미 열린 Ops의 source와 환경 캐시도 함께 갱신한다."""
+    def prepare_source(self, address, source):
+        """새 배포 대상을 검증하고 외부 저장소면 먼저 로컬 캐시에 받는다. 저장소 잠금 밖에서 실행된다."""
         with self._lock:
             if self.mode == DEMO:
                 raise BoardError("예시 보드는 배포 대상을 바꿀 수 없습니다.")
-        saved = store.set_source(address, source)
-        new_source = self._make_source(saved)
+        if store.find_board(address) is None:
+            raise BoardError("목록에 없는 보드입니다.")
+        clean = normalize_source_config(source)
+        new_source = self._make_source(clean)
+        if getattr(new_source, "is_external", False):
+            new_source.sync()
+        return clean, new_source
+
+    def apply_source(self, address, clean, new_source):
+        """검증·동기화를 마친 배포 대상을 저장하고 열린 Ops의 source와 환경 캐시를 갱신한다."""
+        with self._lock:
+            if self.mode == DEMO:
+                raise BoardError("예시 보드는 배포 대상을 바꿀 수 없습니다.")
+        store.set_source(address, clean)
         with self._lock:
             existing = self._pool.get(address)
             if existing is not None:
                 existing.source = new_source
                 existing._report = None
         return self.describe()
+
+    def set_source(self, address, source):
+        """보드의 배포 대상을 바꾼다. 이미 열린 Ops의 source와 환경 캐시도 함께 갱신한다."""
+        clean, new_source = self.prepare_source(address, source)
+        return self.apply_source(address, clean, new_source)
 
     def use_setup(self):
         self._switch(SETUP, None, "")

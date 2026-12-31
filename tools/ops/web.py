@@ -253,6 +253,8 @@ def make_handler(session, port, job, pages, restart, connector):
                 return self.change_connection()
             if self.path == "/api/boards/source":
                 return self.change_source()
+            if self.path == "/api/source/fetch":
+                return self.fetch_source()
             if self.path == "/api/camera":
                 return self.check_camera()
             if self.path == "/api/delete-run":
@@ -356,19 +358,53 @@ def make_handler(session, port, job, pages, restart, connector):
             except BoardError as error:
                 self.reply(400, {"error": str(error)})
 
+        def _parse_source_request(self):
+            """{'address', 'target'} 또는 {'address', 'source': {...}} 요청을 읽는다."""
+            try:
+                body = json.loads(self.rfile.read(min(int(self.headers.get("Content-Length", 0)), MAX_BODY)))
+                if not isinstance(body, dict) or "address" not in body:
+                    raise ValueError
+                address = str(body["address"])
+                if "source" in body:
+                    source = body["source"]
+                    if not isinstance(source, dict):
+                        raise ValueError
+                    return address, source
+                if "target" in body:
+                    return address, {"kind": "builtin", "target": str(body["target"])}
+                raise ValueError
+            except (ValueError, KeyError, TypeError):
+                raise BoardError("잘못된 요청입니다.") from None
+
+        def _check_window_board(self):
+            wanted = self.headers.get("X-Board")
+            if wanted is not None and unquote(wanted) != session.active_key():
+                raise OtherBoard("다른 창에서 보드를 바꿔서 실행하지 않았습니다. 지금 보드를 확인하고 다시 누르세요.")
+
         def change_source(self):
             if self.refuse_while_busy():
                 return
             try:
-                address, target = self.read_body("address", "target")
-                wanted = self.headers.get("X-Board")
-                if wanted is not None and unquote(wanted) != session.active_key():
-                    raise OtherBoard("다른 창에서 보드를 바꿔서 실행하지 않았습니다. 지금 보드를 확인하고 다시 누르세요.")
-                self.reply(200, session.set_source(address, {"kind": "builtin", "target": target}))
+                address, source = self._parse_source_request()
+                self._check_window_board()
+                clean, new_source = session.prepare_source(address, source)
+                # 외부 저장소를 처음 받는 동안 배포나 보드 전환이 시작됐을 수 있으므로 저장 직전에 다시 확인한다
+                if self.refuse_while_busy():
+                    return
+                self._check_window_board()
+                self.reply(200, session.apply_source(address, clean, new_source))
             except NotNow as error:
                 return self.reply(error.status, {"error": str(error), error.flag: True})
             except BoardError as error:
                 return self.reply(400, {"error": str(error)})
+
+        def fetch_source(self):
+            try:
+                self.reply(200, board_ops(self.headers).refresh_source())
+            except NotNow as error:
+                self.reply(error.status, {"error": str(error), error.flag: True})
+            except BoardError as error:
+                self.reply(400, {"error": str(error)})
 
         def check_camera(self):
             try:

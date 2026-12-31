@@ -36,3 +36,8 @@ def reports():
 def ask():
     """AI에게 넘기는 글과 원본 기록. 지난 것은 지운다."""
     return data() / "cache" / "ask"
+
+
+def repos():
+    """외부 Git 저장소의 로컬 bare 캐시."""
+    return data() / "repos"
