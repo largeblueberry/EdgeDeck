@@ -1,7 +1,7 @@
 // 실행 하나: 도는 동안 무슨 일이 있었나. 판정과 문장은 analyze.py가 만든다.
 import { logAddress } from "../api.js";
 import { clock, endingChart, speedChart } from "../chart.js";
-import { $, commitText, line, pair, when } from "../parts.js";
+import { $, commitTextWithTarget, line, pair, when } from "../parts.js";
 
 let shown = null;  // 저장할 보고서의 파일 이름과 삭제 가능 여부에 쓴다
 let loaded = false;  // 분석이 끝난 화면인지. 실패 화면에서 삭제가 실패해도 저장 버튼을 열지 않게 한다
@@ -59,7 +59,7 @@ export function draw(run, report) {
   $("run-delete").disabled = Boolean(blocked);
   $("run-delete").title = blocked;
   $("run-save").disabled = $("run-ask").disabled = false;
-  const about = `${run.about ? commitText(run.about) : "버전 모름"}, ${when(run.started_ts)}에 시작`;
+  const about = `${run.about ? commitTextWithTarget(run.about) : "버전 모름"}, ${when(run.started_ts)}에 시작`;
   const parts = report?.ending ? broken(run, report, about) : report
     ? [heading(report.title, report.level === "idle" ? "" : report.level), ...(report.detail ? [line(report.detail)] : []), line(about, "dim"),
       panel("속도", speedChart(report)), panel("눈여겨볼 때", moments(report)), panel("기록에 없는 것", missing(report))]

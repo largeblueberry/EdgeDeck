@@ -76,9 +76,9 @@
       <div class="panel" id="health-panel"><h2>지금 잘 도나</h2><ul id="health"></ul></div>
       <div class="panel">
         <h2>보드 프로그램</h2>
-        <div class="choice"><div><label for="deploy-target"><strong>배포 대상</strong></label><p id="deploy-target-about" class="small dim"></p></div><select id="deploy-target"></select></div>
+        <div class="choice choice-stack"><div><label for="deploy-target"><strong>배포 대상</strong></label><p id="deploy-target-about" class="small dim"></p></div><div class="target-controls"><select id="deploy-target"></select><button id="deploy-target-edit" type="button" hidden>설정</button></div></div>
         <div class="choice"><div><p><strong>지금 버전</strong></p><p id="power-about" class="small dim"></p></div><button id="power"></button></div>
-        <div class="choice"><div><p><strong>main 배포</strong></p><p id="deploy-about" class="small dim"></p></div><button id="deploy">배포</button></div>
+        <div class="choice"><div><p><strong id="deploy-heading">main 배포</strong></p><p id="deploy-about" class="small dim"></p></div><button id="deploy">배포</button></div>
         <div class="choice"><div><p><strong>이전 버전으로 되돌리기</strong></p><p id="rollback-about" class="small dim"></p></div><button id="rollback">되돌리기</button></div>
       </div>
     </div>
@@ -166,6 +166,7 @@
       <div class="panel">
         <h2>보드</h2>
         <dl id="board-facts" class="facts"></dl>
+        <div class="choice"><div><p><strong>외부 Git 저장소</strong></p><p id="settings-git-about" class="small dim"></p></div><button id="settings-git-source" type="button">설정</button></div>
         <div class="choice"><div><p><strong>주소가 바뀌었다면</strong></p><p class="small dim"><a href="#boards">보드 현황</a>의 보드 추가에서 새 주소로 연결하고, 예전 주소는 카드의 ⋯ 메뉴에서 삭제하세요.</p></div></div>
         <div class="choice"><div><p><strong>터미널</strong></p><p id="terminal-about" class="small dim" role="status"></p></div><button id="terminal">터미널 열기</button></div>
       </div>
@@ -207,6 +208,20 @@
     <input id="board-add-address" autocomplete="off" spellcheck="false" placeholder="예: jetson@192.168.0.10, pi@192.168.0.20" required>
     <p id="board-add-result" class="small bad" role="status"></p>
     <div class="buttons"><button type="button" id="board-add-cancel">닫기</button><button id="board-add-save" class="main">연결</button></div>
+  </form>
+</dialog>
+<dialog id="git-source-dialog" aria-labelledby="git-source-title">
+  <form id="git-source-form">
+    <h2 id="git-source-title">외부 Git 저장소 설정</h2>
+    <p class="small dim">공개 HTTPS 주소나 이 PC에 등록된 SSH 키(git@...)를 씁니다. 배포 폴더에는 robot-infer.service가 있어야 합니다.</p>
+    <label for="git-source-url">저장소 주소</label>
+    <input id="git-source-url" autocomplete="off" spellcheck="false" placeholder="https://github.com/team/repo.git 또는 git@github.com:team/repo.git" required>
+    <label for="git-source-branch">브랜치 <span class="small dim">(비우면 main)</span></label>
+    <input id="git-source-branch" autocomplete="off" spellcheck="false" placeholder="main">
+    <label for="git-source-subdir">배포 폴더 <span class="small dim">(비우면 저장소 맨 위)</span></label>
+    <input id="git-source-subdir" autocomplete="off" spellcheck="false" placeholder="예: pi, targets/pi">
+    <p id="git-source-result" class="small dim" role="status"></p>
+    <div class="buttons"><button type="button" id="git-source-cancel">닫기</button><button id="git-source-save" class="main">확인하고 저장</button></div>
   </form>
 </dialog>
 </body>

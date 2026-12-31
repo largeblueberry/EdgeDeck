@@ -2,7 +2,7 @@
 import * as api from "./api.js";
 import { connect, follow as followConnect } from "./connect.js";
 import * as connection from "./connection.js";
-import { $, appLabel, commitText, commitTextWithTarget } from "./parts.js";
+import { $, aboutSourceLabel, appLabel, commitText, commitTextWithTarget } from "./parts.js";
 import * as askScreen from "./screens/ask.js";
 import * as boardScreen from "./screens/board.js";
 import * as boardsScreen from "./screens/boards.js";
@@ -30,6 +30,8 @@ const EDITOR_OPENED = "VS Code에서 보드의 홈 폴더를 엽니다. 처음�
   + "열어 두면 보드 메모리를 약 650 MB 쓰고, 창을 닫아도 한동안 남습니다. 성능은 열기 전이나 보드를 다시 켠 뒤에 재세요.\n"
   + "배포한 코드(robot 폴더)는 여기서 고치지 마세요. 배포 기록과 달라집니다.";
 let sessionVersion = 0;  // 세션이 바뀔 때마다 올라간다. 바꾸기 전에 보낸 느린 응답을 버리는 데 쓴다
+const SOURCE_CHECK_EVERY = 10 * 60 * 1000, SOURCE_CHECK_GAP = 30 * 1000;
+let sourceCheckedAt = 0, checkingSource = false, checkSourceAgain = false, savingGitSource = false;
 
 // --- 그리기 ---
 
@@ -55,6 +57,7 @@ function draw() {
     $("trouble-connection").hidden = app.session?.mode !== "board" || !paused() && !offline?.lost;
     $("trouble-connection").textContent = paused() ? "다시 연결" : "연결 해제";
   }
+  settingsScreen.draw();
   showScreen();
 }
 
@@ -109,6 +112,7 @@ async function refresh() {
     const state = await api.loadState();
     if (version !== sessionVersion) return;  // 옛 보드의 느린 응답은 버린다
     app.state = state;
+    if (app.session && state.source) app.session.source = state.source;
     app.offline = null;
     connection.answered(app.state);
   } catch (error) {
@@ -264,7 +268,7 @@ const boardName = () => app.session?.label || app.session?.board || "";
 function act(action) {
   const back = app.state.rollback_to;
   const diffTarget = back?.source && app.state.source?.id && back.source !== app.state.source.id
-    ? `\n주의: 지금 선택한 대상(${app.state.source.id})과 다른 대상(${back.source})의 버전입니다.` : "";
+    ? `\n주의: 지금 선택한 대상(${app.state.source.label || app.state.source.id})과 다른 대상(${aboutSourceLabel(back)})의 버전입니다.` : "";
   const question = {
     rollback: () => `${boardName()}\n${commitTextWithTarget(back)}${diffTarget}\n\n이 버전으로 되돌릴까요?`,
     stop: () => `${boardName()}\n\n이 보드에서 도는 프로그램을 멈출까요?`,
@@ -294,6 +298,119 @@ async function changeTarget(target) {
       app.switchingTarget = "";
       draw();
     }
+  }
+}
+
+function setGitDialogBusy(busy) {
+  savingGitSource = busy;
+  for (const id of ["git-source-url", "git-source-branch", "git-source-subdir", "git-source-save", "git-source-cancel"]) {
+    $(id).disabled = busy;
+  }
+}
+
+function openGitSourceDialog() {
+  if (app.busy || app.switchingTarget || !app.session?.address || app.session.mode !== "board") {
+    draw();
+    return;
+  }
+  const source = app.state?.source || app.session?.source;
+  $("git-source-url").value = source?.kind === "git" ? source.url || "" : "";
+  $("git-source-branch").value = source?.kind === "git" ? source.branch || "main" : "main";
+  $("git-source-subdir").value = source?.kind === "git" ? source.subdir || "" : "";
+  $("git-source-result").textContent = "";
+  $("git-source-result").className = "small dim";
+  setGitDialogBusy(false);
+  $("git-source-dialog").showModal();
+  $("git-source-url").focus();
+}
+
+async function submitGitSource(event) {
+  event.preventDefault();
+  if (savingGitSource || app.busy || app.switchingTarget || !app.session?.address) return;
+  const url = $("git-source-url").value.trim();
+  const branch = $("git-source-branch").value.trim() || "main";
+  const subdir = $("git-source-subdir").value.trim();
+  const version = sessionVersion;
+  app.switchingTarget = "__git__";
+  setGitDialogBusy(true);
+  $("git-source-result").textContent = "원격 저장소를 확인하고 받는 중입니다. 처음에는 최대 45초 걸릴 수 있습니다.";
+  $("git-source-result").className = "small dim";
+  draw();
+  try {
+    const next = await api.setBoardSource(app.session.address, { kind: "git", url, branch, subdir });
+    if (version !== sessionVersion) {
+      if ($("git-source-dialog").open) $("git-source-dialog").close();
+      return;
+    }
+    app.session = next;
+    sourceCheckedAt = Date.now();
+    if ($("git-source-dialog").open) $("git-source-dialog").close();
+    settingsScreen.load();
+    await Promise.all([refresh(), refreshBoard()]);
+  } catch (error) {
+    if (version !== sessionVersion) {
+      if ($("git-source-dialog").open) $("git-source-dialog").close();
+      return;
+    }
+    if (error.moved) {
+      if ($("git-source-dialog").open) $("git-source-dialog").close();
+      followOtherWindow(error.message);
+      return;
+    }
+    const message = error.message || "외부 저장소를 설정하지 못했습니다.";
+    if ($("git-source-dialog").open) {
+      $("git-source-result").textContent = message;
+      $("git-source-result").className = "small bad";
+    } else {
+      // 저장 중에 Esc를 두 번 눌러 창이 닫혔으면 화면 상단에 이유를 보여 준다
+      drawJob({ running: false, ok: false, message });
+    }
+  } finally {
+    setGitDialogBusy(false);
+    if (version === sessionVersion) {
+      app.switchingTarget = "";
+      draw();
+    }
+  }
+}
+
+/** 지금 보드가 외부 Git 저장소를 쓰고 있으면 원격 브랜치를 새로 받아 새 커밋을 감지한다. */
+async function checkExternalSource(force = false) {
+  if (choosing() || paused() || app.session?.mode !== "board") return;
+  const activeSource = app.state?.source || app.session?.source;
+  if (activeSource?.kind !== "git") return;
+  if (app.busy || app.switchingTarget || updateBanner.isRestarting()) return;
+  if (!force && Date.now() - sourceCheckedAt < SOURCE_CHECK_GAP) return;
+  if (checkingSource) {
+    checkSourceAgain = true;  // A 보드를 확인하는 사이에 B 보드로 바뀌었으면 끝난 뒤 B를 한 번 더 확인한다
+    return;
+  }
+  checkingSource = true;
+  try {
+    do {
+      checkSourceAgain = false;
+      if (choosing() || paused() || app.session?.mode !== "board") break;
+      const currentSource = app.state?.source || app.session?.source;
+      if (currentSource?.kind !== "git") break;
+      if (app.busy || app.switchingTarget || updateBanner.isRestarting()) break;
+      sourceCheckedAt = Date.now();
+      const version = sessionVersion;
+      const prevCommit = app.state?.latest?.commit;
+      try {
+        const result = await api.fetchBoardSource();
+        if (version !== sessionVersion) continue;
+        if (result?.external) {
+          await refresh();
+          if (version === sessionVersion && (result.latest?.commit !== prevCommit || !result.fetched)) {
+            refreshBoard();
+          }
+        }
+      } catch (error) {
+        if (version === sessionVersion && error.moved) followOtherWindow("다른 창에서 보드를 바꿔서 이 창도 바뀌었습니다.");
+      }
+    } while (checkSourceAgain);
+  } finally {
+    checkingSource = false;
   }
 }
 
@@ -356,6 +473,8 @@ async function resumeConnect() {
 /** 첫 화면, 예시, 내 보드 사이를 옮겼다. 옛 보드의 값은 버리고 새 보드로 다시 읽는다. */
 function sessionChanged(session, targetHash = "#status") {
   sessionVersion += 1;
+  sourceCheckedAt = 0;
+  if ($("git-source-dialog").open) $("git-source-dialog").close();
   Object.assign(app, { session, state: null, board: null, offline: null, openedRun: null, switchingTarget: "" });
   $("job").hidden = true;
   if (session.mode !== "setup" && targetHash) location.hash = targetHash;
@@ -365,6 +484,7 @@ function sessionChanged(session, targetHash = "#status") {
   settingsScreen.load();
   refresh();
   refreshBoard();
+  checkExternalSource(true);
 }
 
 // --- 시작 ---
@@ -374,7 +494,11 @@ let keepNotice = false;  // 앱이 스스로 화면을 옮기면서 띄운 안�
 // 개발용으로 켠 창을 구분한다. 정식 앱(8091)의 제목은 그대로 둔다. web.py가 그 제목으로 열린 창을 찾는다
 if (location.port !== "8091") document.title += " (Dev)";
 
-statusScreen.listen(act, changeTarget);
+statusScreen.listen(act, changeTarget, openGitSourceDialog);
+$("git-source-form").addEventListener("submit", submitGitSource);
+$("git-source-cancel").addEventListener("click", () => { if (!savingGitSource) $("git-source-dialog").close(); });
+$("git-source-dialog").addEventListener("cancel", event => { if (savingGitSource) event.preventDefault(); });
+$("git-source-dialog").addEventListener("close", () => draw());
 boardsScreen.listen({
   onSelect: session => sessionChanged(session, "#board"),  // 카드를 누르면 기존 보드 환경 상세 화면을 재활용한다
   onSession: session => {
@@ -411,8 +535,10 @@ setupScreen.listen((session, notice) => {
   drawJob({ running: false, ok: false, message: notice });
 });
 helpScreen.listen(() => app);
-settingsScreen.listen(() => app);
+settingsScreen.listen(() => app, openGitSourceDialog);
 updateBanner.listen(() => { if (!app.busy) refresh(); });  // 배포할 버전도 새로 받은 main으로
+setInterval(() => checkExternalSource(true), SOURCE_CHECK_EVERY);
+addEventListener("focus", () => checkExternalSource(false));  // 팀 저장소에 머지하고 돌아왔을 때
 addEventListener("hashchange", () => {
   if (!app.busy && !keepNotice) $("job").hidden = true;  // 끝난 일의 결과를 다른 화면까지 끌고 가지 않는다
   keepNotice = false;
@@ -434,7 +560,7 @@ app.connection = api.stayConnected();  // 들고 있지 않으면 브라우저�
 api.loadSession().then(session => {
   app.session = session;
   if (!location.hash && session.mode !== "setup") location.hash = "#boards";
-  follow().then(resumeConnect).catch(() => {});  // 새로 고쳐도 진행 중인 작업을 이어서 보여 준다
+  follow().then(resumeConnect).then(() => checkExternalSource(true)).catch(() => {});  // 새로 고쳐도 진행 중인 작업을 이어서 보여 준다
   refreshBoard();
   if (location.hash === "#boards") boardsScreen.refresh();
 }, () => follow());

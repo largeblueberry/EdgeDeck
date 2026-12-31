@@ -75,6 +75,13 @@ select {
 }
 select:hover:enabled { border-color: var(--accent); }
 select:disabled { opacity: .45; cursor: default; }
+.target-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  justify-content: end;
+  align-items: center;
+}
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
 
 header {
@@ -199,6 +206,16 @@ main {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 4px 16px;
   align-items: center;
+}
+.choice.choice-stack {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+}
+.choice.choice-stack .target-controls { justify-content: start; }
+.choice.choice-stack select {
+  flex: 1 1 150px;
+  min-width: 150px;
+  max-width: 100%;
 }
 /* 줄 하나가 그대로 판이 될 때 */
 .panel.choice { border: 1px solid var(--line); padding: 18px 20px; }
@@ -368,6 +385,8 @@ dialog label, #opinion label {
   font-weight: 600;
 }
 #ask-dialog { width: min(720px, calc(100vw - 32px)); }
+#git-source-dialog { width: min(500px, calc(100vw - 32px)); }
+#git-source-result { min-height: 1.5em; margin-top: 6px; white-space: pre-line; }
 #ask-result { min-height: 1.6em; margin-top: 8px; font-weight: 600; }
 #ask-dialog .buttons { margin-top: 8px; }
 #ask-terminal { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }

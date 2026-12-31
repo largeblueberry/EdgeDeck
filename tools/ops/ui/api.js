@@ -57,8 +57,11 @@ export const loadConnect = () => call("/api/connect");
 export const removeBoard = address => post("/api/boards/remove", { address });
 /** 보드를 목록에 둔 채 연결을 해제하거나 다시 연결한다. 해제한 보드에는 앱이 접속하지 않는다. */
 export const setConnected = (address, connected) => post("/api/boards/connection", { address, connected: connected ? "true" : "" });
-/** 보드에 배포할 프로그램 대상(jetson, pi 등)을 바꾼다. */
-export const setBoardSource = (address, target) => post("/api/boards/source", { address, target });
+/** 보드에 배포할 프로그램 대상(내부 대상 이름 또는 { kind, ... } 객체)을 바꾼다. */
+export const setBoardSource = (address, source) => post("/api/boards/source",
+  typeof source === "string" ? { address, target: source } : { address, source });
+/** 지금 보드가 외부 Git 저장소를 쓰고 있을 때만 원격 브랜치를 새로 받는다. */
+export const fetchBoardSource = () => post("/api/source/fetch");
 export const checkCamera = () => post("/api/camera");
 /** 첫 화면, 예시, 내 보드 사이를 옮긴다. 프로그램은 다시 켜지지 않는다. address는 mode가 "board"일 때만. */
 export const changeSession = (mode, address = "") => post("/api/session", { mode, address });

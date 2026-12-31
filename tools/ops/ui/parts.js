@@ -42,8 +42,22 @@ export function pair(name, value, className = "") {
 const TARGET_LABELS = { jetson: "Jetson (추론)", pi: "라즈베리파이 (기본)" };
 export const targetLabel = id => TARGET_LABELS[id] || id || "";
 
+/** 보드의 source 설정 객체를 화면 표시용 이름으로 바꾼다. 해시 id 대신 저장소 이름을 보여 준다. */
+export function sourceLabel(source) {
+  if (!source) return targetLabel("jetson");
+  if (source.kind === "invalid") return source.label || "설정 오류";
+  if (source.kind === "git") return source.label || source.url || "외부 저장소";
+  return targetLabel(source.target || source.id || "jetson");
+}
+
+/** 커밋 설명(current, rollback_to, run.about 등)의 대상 표시 이름. 해시보다 source_label을 우선한다. */
+export const aboutSourceLabel = about => about?.source_label || about?.source || "";
+
 export const commitText = about => `${about.commit.slice(0, 7)} ${about.subject}`;
-export const commitTextWithTarget = about => `${about.source ? `[${about.source}] ` : ""}${commitText(about)}`;
+export const commitTextWithTarget = about => {
+  const tag = aboutSourceLabel(about);
+  return `${tag ? `[${tag}] ` : ""}${commitText(about)}`;
+};
 
 /** 목록에서 쓰는 한 줄. 넘치면 …로 자르고, 전체 메시지는 마우스를 올리거나 자세히 열면 보인다. */
 export function commitLine(about) {
@@ -52,7 +66,8 @@ export function commitLine(about) {
   p.title = commitTextWithTarget(about);
   subject.textContent = about.subject.replace(/^(feat|fix|docs|chore|refactor|test|style|perf|build|ci|revert)(\([^)]*\))?!?:\s*/i, "");
   const short = about.commit.slice(0, 7);
-  id.textContent = about.source ? `${about.source} · ${short}` : short;
+  const tag = aboutSourceLabel(about);
+  id.textContent = tag ? `${tag} · ${short}` : short;
   p.append(subject, id);
   return p;
 }
